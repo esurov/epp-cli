@@ -10,8 +10,6 @@ class Config
         'epp.port' => ['EPP_PORT', 700, 'int'],
         'epp.username' => ['EPP_USERNAME', ''],
         'epp.password' => ['EPP_PASSWORD', ''],
-        'epp.ssl' => ['EPP_SSL', true, 'bool'],
-        'epp.verify_peer' => ['EPP_VERIFY_PEER', true, 'bool'],
         'epp.timeout' => ['EPP_TIMEOUT', 10, 'int'],
         'epp.log_dir' => ['EPP_LOG_DIR', ''],
     ];

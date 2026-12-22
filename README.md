@@ -82,8 +82,6 @@ EPP_HOST=epp.nic.at
 EPP_PORT=700
 EPP_USERNAME=your-username
 EPP_PASSWORD=your-password
-EPP_SSL=true
-EPP_VERIFY_PEER=true
 EPP_TIMEOUT=10
 EPP_LOG_DIR=
 ```
@@ -94,10 +92,10 @@ EPP_LOG_DIR=
 | `EPP_PORT` | `700` | EPP server port |
 | `EPP_USERNAME` | | Registry username |
 | `EPP_PASSWORD` | | Registry password |
-| `EPP_SSL` | `true` | Use SSL/TLS connection |
-| `EPP_VERIFY_PEER` | `true` | Verify SSL certificate |
 | `EPP_TIMEOUT` | `10` | Connection timeout in seconds |
 | `EPP_LOG_DIR` | | Directory for EPP XML logs (disabled when empty) |
+
+The connection mode is detected automatically: the CLI tries TLS with certificate verification, then TLS without verification, then unencrypted TCP, and uses the first one that answers with an EPP greeting. A warning is printed (on stderr) whenever anything but verified TLS is used. Network errors such as DNS failures or refused connections stop probing immediately.
 
 ## Usage
 

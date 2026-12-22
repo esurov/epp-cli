@@ -82,6 +82,9 @@ abstract class EppCommand extends Command
 
         try {
             $connection = $service->connect($newPassword, $this->option('logdir'));
+            if (! $service->isSecure()) {
+                $this->io->getErrorStyle()->warning("Connected via {$service->mode()}: a verified TLS connection to the server was not possible.");
+            }
             $exitCode = $operation($connection) ?? self::SUCCESS;
 
             return $exitCode;
