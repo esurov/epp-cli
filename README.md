@@ -107,7 +107,22 @@ Run without arguments for an interactive command picker:
 php bin/epp
 ```
 
-All commands support `--cltrid` (client transaction ID, 4-64 chars) and `--logdir` (per-call log directory override). When required options are omitted, commands prompt interactively.
+All commands support `--cltrid` (client transaction ID, 4-64 chars) and `--logdir` (per-call log directory override).
+
+### Interactive and non-interactive mode
+
+Commands are **interactive by default**: they prompt for every field, pre-filled with the values given on the command line (update commands fall back to the current registry values). Secrets are entered hidden; press Enter to keep a value given on the command line.
+
+With `-n` / `--no-interaction` (or when stdin is not a terminal) commands use **only the command-line options**: nothing is prompted, and missing required options are reported as an error. Use this mode for scripts.
+
+### Command history
+
+Every executed command, interactive or not, is appended to `.epp-cli.history` in the current directory as its replayable non-interactive equivalent, with a timestamp and exit code. Secrets (`--authinfo`, `--newpassword`) are masked as `***`. Interactive runs also print that equivalent as a `CLI:` line.
+
+```
+# 2026-12-22 14:05:31 +01:00 (exit 0)
+php bin/epp domain:update -n --domain=example.at --addns=ns3.example.at --authinfo='***'
+```
 
 ### Server
 
@@ -180,8 +195,9 @@ HANDLE=$(php bin/epp contact:create \
   --country=AT \
   --email=jane@example.at \
   --type=privateperson \
-  --output-handle-only)
-php bin/epp domain:create --domain=example.at --registrant=$HANDLE
+  --output-handle-only -n)
+php bin/epp domain:create -n --domain=example.at --registrant=$HANDLE --techc=$HANDLE \
+  --nameserver=ns1.example.at --nameserver=ns2.example.at --authinfo='Secret!123'
 
 # Update contact (only changed fields are sent)
 php bin/epp contact:update --id=CONTACT001 --email=new@example.at

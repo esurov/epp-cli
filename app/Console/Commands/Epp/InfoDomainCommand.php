@@ -8,8 +8,6 @@ use Metaregistrar\EPP\eppInfoDomainRequest;
 use Metaregistrar\EPP\eppStatus;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\text;
-
 class InfoDomainCommand extends EppCommand
 {
     protected function configure(): void
@@ -24,7 +22,11 @@ class InfoDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->askIfMissing('domain', fn () => text('Enter the domain name:', required: true));
+        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+
+        if (! $this->validateInput()) {
+            return self::FAILURE;
+        }
 
         $this->printCliEquivalent();
 

@@ -3,6 +3,7 @@
 namespace App\Console\Commands\Epp;
 
 use App\EppCommand;
+use Metaregistrar\EPP\eppException;
 use Metaregistrar\EPP\eppHelloRequest;
 use Symfony\Component\Console\Input\InputOption;
 
@@ -21,6 +22,8 @@ class HelloCommand extends EppCommand
 
     protected function handle(): int
     {
+        $this->printCliEquivalent();
+
         return $this->executeEppOperation(function ($connection) {
             $request = new eppHelloRequest;
             $this->applyCltrid($request, $this->option('cltrid'));
@@ -48,7 +51,7 @@ class HelloCommand extends EppCommand
                 try {
                     $response->validateServices($lang, $ver);
                     $this->line("Verification: [OK] Language '{$lang}' and Version '{$ver}' are supported by the server!");
-                } catch (\Metaregistrar\EPP\eppException $e) {
+                } catch (eppException $e) {
                     $this->line('Verification: [Failed] '.$e->getMessage());
                 }
             }

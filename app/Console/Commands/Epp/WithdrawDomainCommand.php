@@ -7,9 +7,6 @@ use Metaregistrar\EPP\atEppDomain;
 use Metaregistrar\EPP\atEppWithdrawRequest;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\confirm;
-use function Laravel\Prompts\text;
-
 class WithdrawDomainCommand extends EppCommand
 {
     protected function configure(): void
@@ -25,15 +22,12 @@ class WithdrawDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->askIfMissing('domain', fn () => text('Enter the domain name:', required: true));
+        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+        $deleteZone = $this->resolveFlag('deletezone', 'Also delete the zone?');
 
-        $deleteZone = $this->option('deletezone');
-        $interactiveDeleteZone = false;
-        if (! $deleteZone && ! $this->input->getOption('no-interaction')) {
-            $deleteZone = confirm('Also delete the zone?', false);
-            $interactiveDeleteZone = true;
+        if (! $this->validateInput()) {
+            return self::FAILURE;
         }
-        $this->trackOption('deletezone', $deleteZone, $interactiveDeleteZone);
 
         $this->printCliEquivalent();
 

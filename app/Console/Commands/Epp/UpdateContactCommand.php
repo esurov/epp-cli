@@ -12,22 +12,16 @@ use Metaregistrar\EPP\eppContactPostalInfo;
 use Metaregistrar\EPP\eppInfoContactRequest;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\select;
-use function Laravel\Prompts\text;
-
 class UpdateContactCommand extends EppCommand
 {
-    /** @var list<string> */
-    private const CONTACT_OPTIONS = [
-        'name', 'street', 'city', 'postalcode', 'country', 'email', 'type', 'org', 'sp', 'voice',
-    ];
+    private const TYPES_ALLOWED = ['privateperson', 'organisation', 'role'];
 
     protected function configure(): void
     {
         $this
             ->setName('contact:update')
             ->setDescription('Update an existing contact')
-            ->setHelp('Only changed fields are sent. To submit a NIS2 verification report without changing the contact, pass only --id and the --verification-report-* options.')
+            ->setHelp('Only changed fields are sent. Interactive mode pre-fills each prompt with the command-line value, else the current registry value. To submit a NIS2 verification report without changing the contact, pass only --id and the --verification-report-* options with -n.')
             ->addOption('id', null, InputOption::VALUE_REQUIRED, 'Contact ID to update')
             ->addOption('name', null, InputOption::VALUE_REQUIRED, 'Contact name')
             ->addOption('street', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Street address')
@@ -46,20 +40,27 @@ class UpdateContactCommand extends EppCommand
 
     protected function handle(): int
     {
-        $id = $this->askIfMissing('id', fn () => text('Enter the contact ID to update:', required: true));
+        $id = $this->resolveText('id', 'Contact ID to update:', required: true);
 
         $type = $this->option('type');
-        if ($type && ! in_array($type, ['privateperson', 'organisation', 'role'])) {
-            $this->error('--type must be one of: privateperson, organisation, role');
+        if (! $this->isInteractive() && $type && ! in_array($type, self::TYPES_ALLOWED, true)) {
+            $this->error('--type must be one of: '.implode(', ', self::TYPES_ALLOWED));
 
             return self::FAILURE;
         }
 
-        try {
-            $verificationReport = $this->buildVerificationReport();
-        } catch (InvalidArgumentException $e) {
-            $this->error($e->getMessage());
+        $verificationReport = null;
+        if (! $this->isInteractive()) {
+            try {
+                $verificationReport = $this->buildVerificationReport();
+            } catch (InvalidArgumentException $e) {
+                $this->error($e->getMessage());
 
+                return self::FAILURE;
+            }
+        }
+
+        if (! $this->validateInput()) {
             return self::FAILURE;
         }
 
@@ -79,7 +80,6 @@ class UpdateContactCommand extends EppCommand
             $existing = [
                 'name' => $existingPostal->getName(),
                 'org' => $existingPostal->getOrganisationName(),
-                'street' => $existingStreets,
                 'sp' => $existingPostal->getProvince(),
                 'city' => $existingPostal->getCity(),
                 'postalcode' => $existingPostal->getZipcode(),
@@ -89,57 +89,31 @@ class UpdateContactCommand extends EppCommand
                 'voice' => $existingContact->getVoice(),
             ];
 
-            $interactive = ! $this->hasContactOptions() && ! $this->hasVerificationReportOptions();
+            $interactive = $this->isInteractive();
 
-            $name = $this->option('name')
-                ?? ($interactive ? text('Contact name:', default: $existing['name'] ?? '', required: true) : $existing['name']);
-
-            $org = $this->option('org')
-                ?? ($interactive ? text('Organisation name:', default: $existing['org'] ?? '') : $existing['org']);
-
-            $street = $this->option('street');
-            if (empty($street)) {
-                $street = $interactive
-                    ? [text('Street address:', default: implode(', ', $existingStreets), required: true)]
-                    : $existingStreets;
-            }
-
-            $sp = $this->option('sp')
-                ?? ($interactive ? text('State/Province:', default: $existing['sp'] ?? '') : $existing['sp']);
-
-            $city = $this->option('city')
-                ?? ($interactive ? text('City:', default: $existing['city'] ?? '', required: true) : $existing['city']);
-
-            $postalcode = $this->option('postalcode')
-                ?? ($interactive ? text('Postal code:', default: $existing['postalcode'] ?? '', required: true) : $existing['postalcode']);
-
-            $country = $this->option('country')
-                ?? ($interactive ? text('Country code (e.g. AT):', default: $existing['country'] ?? '', required: true) : $existing['country']);
-
-            $type = $this->option('type')
-                ?? ($interactive ? select(
-                    'Contact type:',
-                    ['privateperson' => 'Private Person', 'organisation' => 'Organisation', 'role' => 'Role'],
-                    $existing['type'],
-                ) : $existing['type']);
-
-            $email = $this->option('email')
-                ?? ($interactive ? text('Email address:', default: $existing['email'] ?? '', required: true) : $existing['email']);
-
-            $phone = $this->option('voice')
-                ?? ($interactive ? text('Phone number:', default: $existing['voice'] ?? '') : $existing['voice']);
+            $name = $this->resolveText('name', 'Contact name:', required: $interactive, default: $existing['name']) ?? $existing['name'];
+            $org = $this->resolveText('org', 'Organisation name:', default: $existing['org']) ?? $existing['org'];
+            $street = $this->resolveList('street', 'Street address', required: $interactive, default: $existingStreets) ?: $existingStreets;
+            $city = $this->resolveText('city', 'City:', required: $interactive, default: $existing['city']) ?? $existing['city'];
+            $postalcode = $this->resolveText('postalcode', 'Postal code:', required: $interactive, default: $existing['postalcode']) ?? $existing['postalcode'];
+            $sp = $this->resolveText('sp', 'State/Province:', default: $existing['sp']) ?? $existing['sp'];
+            $country = $this->resolveText('country', 'Country code (e.g. AT):', required: $interactive, default: $existing['country']) ?? $existing['country'];
+            $email = $this->resolveText('email', 'Email address:', required: $interactive, default: $existing['email']) ?? $existing['email'];
+            $phone = $this->resolveText('voice', 'Phone number:', default: $existing['voice']) ?? $existing['voice'];
+            $type = $this->resolveChoice('type', 'Contact type:', array_combine(self::TYPES_ALLOWED, ['Private Person', 'Organisation', 'Role']), required: false, default: $existing['type']) ?? $existing['type'];
 
             if ($interactive) {
-                $this->trackOption('name', $name, true);
-                $this->trackOption('org', $org, true);
-                $this->trackOption('street', $street, true);
-                $this->trackOption('sp', $sp, true);
-                $this->trackOption('city', $city, true);
-                $this->trackOption('postalcode', $postalcode, true);
-                $this->trackOption('country', $country, true);
-                $this->trackOption('type', $type, true);
-                $this->trackOption('email', $email, true);
-                $this->trackOption('voice', $phone, true);
+                $verificationReport = $this->resolveVerificationReport();
+            }
+
+            $values = compact('name', 'org', 'sp', 'city', 'postalcode', 'country', 'email', 'type') + ['voice' => $phone];
+            foreach ($values as $option => $value) {
+                if (! $this->differs($value, $existing[$option])) {
+                    $this->setResolvedOption($option, null);
+                }
+            }
+            if (array_map('strval', $street) === array_map('strval', $existingStreets)) {
+                $this->setResolvedOption('street', []);
             }
 
             $contactChanged = $this->differs($name, $existing['name'])
@@ -186,17 +160,6 @@ class UpdateContactCommand extends EppCommand
             $this->newLine();
             $this->printTransactionIds($response);
         });
-    }
-
-    private function hasContactOptions(): bool
-    {
-        foreach (self::CONTACT_OPTIONS as $option) {
-            if ($this->option($option) !== null && $this->option($option) !== []) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private function differs(mixed $new, mixed $old): bool

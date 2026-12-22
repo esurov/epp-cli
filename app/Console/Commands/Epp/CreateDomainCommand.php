@@ -8,9 +8,6 @@ use Metaregistrar\EPP\atEppCreateDomainRequest;
 use Metaregistrar\EPP\atEppDomain;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\password;
-use function Laravel\Prompts\text;
-
 class CreateDomainCommand extends EppCommand
 {
     protected function configure(): void
@@ -30,37 +27,16 @@ class CreateDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->askIfMissing('domain', fn () => text('Enter the domain name:', required: true));
+        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+        $nameservers = $this->resolveList('nameserver', 'Nameserver', required: true, min: 2, hint: 'Format: ns.example.com or ns.example.com/1.2.3.4');
+        $registrant = $this->resolveText('registrant', 'Registrant contact handle:', required: true);
+        $techContacts = $this->resolveList('techc', 'Tech contact handle', required: true);
+        $authinfo = $this->resolveSecret('authinfo', 'Authorization info:', required: true);
+        $secdnsOptions = $this->resolveList('secdns', 'DNSSEC record', hint: "Format: keyTag=>12345, alg=>13, digestType=>2, digest=>'ABC...'");
 
-        $nameservers = $this->option('nameserver');
-        $interactiveNs = empty($nameservers);
-        if ($interactiveNs) {
-            $nameservers = [];
-            while (count($nameservers) < 2) {
-                $ns = text(
-                    label: 'Enter nameserver (format: ns.example.com or ns.example.com/1.2.3.4):',
-                    required: true,
-                    hint: count($nameservers) === 0 ? 'At least 2 nameservers required' : 'Enter one more nameserver (minimum 2)',
-                );
-                $nameservers[] = $ns;
-            }
-            while ($ns = text('Add another nameserver (leave empty to finish):')) {
-                $nameservers[] = $ns;
-            }
+        if (! $this->validateInput()) {
+            return self::FAILURE;
         }
-        $this->trackOption('nameserver', $nameservers, $interactiveNs);
-
-        $registrant = $this->askIfMissing('registrant', fn () => text('Enter registrant contact handle:', required: true));
-
-        $techContacts = $this->option('techc');
-        $interactiveTc = empty($techContacts);
-        if ($interactiveTc) {
-            $techContacts = [text('Enter tech contact handle:', required: true)];
-        }
-        $this->trackOption('techc', $techContacts, $interactiveTc);
-
-        $authinfo = $this->askIfMissing('authinfo', fn () => password('Enter authorization info:', required: true));
-        $secdnsOptions = $this->option('secdns');
 
         $this->printCliEquivalent();
 

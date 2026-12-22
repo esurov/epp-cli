@@ -7,8 +7,6 @@ use Metaregistrar\EPP\atEppContactHandle;
 use Metaregistrar\EPP\atEppDeleteRequest;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\text;
-
 class DeleteContactCommand extends EppCommand
 {
     protected function configure(): void
@@ -23,7 +21,11 @@ class DeleteContactCommand extends EppCommand
 
     protected function handle(): int
     {
-        $id = $this->askIfMissing('id', fn () => text('Enter the contact ID to delete:', required: true));
+        $id = $this->resolveText('id', 'Contact ID to delete:', required: true);
+
+        if (! $this->validateInput()) {
+            return self::FAILURE;
+        }
 
         $this->printCliEquivalent();
 

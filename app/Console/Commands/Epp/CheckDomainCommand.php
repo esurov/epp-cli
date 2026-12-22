@@ -6,8 +6,6 @@ use App\EppCommand;
 use Metaregistrar\EPP\eppCheckDomainRequest;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\text;
-
 class CheckDomainCommand extends EppCommand
 {
     protected function configure(): void
@@ -22,7 +20,11 @@ class CheckDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domains = $this->askIfMissing('domain', fn () => [text('Enter a domain name to check:', required: true)]);
+        $domains = $this->resolveList('domain', 'Domain name', required: true);
+
+        if (! $this->validateInput()) {
+            return self::FAILURE;
+        }
 
         $this->printCliEquivalent();
 

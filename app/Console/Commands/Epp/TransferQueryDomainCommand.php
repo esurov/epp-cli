@@ -7,8 +7,6 @@ use Metaregistrar\EPP\atEppDomain;
 use Metaregistrar\EPP\atEppTransferRequest;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\text;
-
 class TransferQueryDomainCommand extends EppCommand
 {
     protected function configure(): void
@@ -23,7 +21,11 @@ class TransferQueryDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->askIfMissing('domain', fn () => text('Enter the domain name:', required: true));
+        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+
+        if (! $this->validateInput()) {
+            return self::FAILURE;
+        }
 
         $this->printCliEquivalent();
 

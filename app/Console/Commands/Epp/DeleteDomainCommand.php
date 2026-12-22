@@ -8,9 +8,6 @@ use Metaregistrar\EPP\atEppDomain;
 use Metaregistrar\EPP\atEppDomainDeleteExtension;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\select;
-use function Laravel\Prompts\text;
-
 class DeleteDomainCommand extends EppCommand
 {
     protected function configure(): void
@@ -26,21 +23,14 @@ class DeleteDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->askIfMissing('domain', fn () => text('Enter the domain name to delete:', required: true));
+        $domain = $this->resolveText('domain', 'Domain name to delete:', required: true);
+        $scheduledate = $this->resolveChoice('scheduledate', 'When should the domain be deleted?', ['now' => 'Now', 'expiration' => 'At expiration'], default: 'now');
 
-        $scheduledate = $this->askIfMissing('scheduledate', fn () => select(
-            'When should the domain be deleted?',
-            ['now' => 'Now', 'expiration' => 'At expiration'],
-            'now',
-        ));
-
-        $this->printCliEquivalent();
-
-        if (! in_array($scheduledate, ['now', 'expiration'])) {
-            $this->error('--scheduledate must be "now" or "expiration"');
-
+        if (! $this->validateInput()) {
             return self::FAILURE;
         }
+
+        $this->printCliEquivalent();
 
         return $this->executeEppOperation(function ($connection) use ($domain, $scheduledate) {
             $ext = new atEppDomainDeleteExtension(['pure_delete' => 1, 'schedule_date' => $scheduledate]);

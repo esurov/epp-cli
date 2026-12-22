@@ -2,6 +2,7 @@
 
 namespace App;
 
+use App\Services\CommandHistory;
 use App\Services\EppConnectionService;
 use InvalidArgumentException;
 use Metaregistrar\EPP\atEppVerificationReport;
@@ -15,16 +16,31 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
+use function Laravel\Prompts\confirm;
+use function Laravel\Prompts\password;
+use function Laravel\Prompts\select;
+use function Laravel\Prompts\text;
+
 abstract class EppCommand extends Command
 {
     protected InputInterface $input;
 
     protected SymfonyStyle $io;
 
-    /** @var array<string, mixed> */
+    /** Options whose values are masked in the history and the printed CLI equivalent. */
+    protected const SECRET_OPTIONS = ['authinfo', 'newpassword'];
+
+    /** Symfony's global options, never part of a CLI equivalent. */
+    private const GLOBAL_OPTIONS = ['help', 'quiet', 'verbose', 'version', 'ansi', 'no-ansi', 'no-interaction', 'silent'];
+
+    /** @var array<string, mixed> Final option values, as gathered from prompts or the command line. */
     private array $resolvedOptions = [];
 
-    private bool $hadInteractiveInput = false;
+    /** @var list<string> Required options missing in non-interactive mode. */
+    private array $missingOptions = [];
+
+    /** @var list<string> Invalid option values in non-interactive mode. */
+    private array $inputErrors = [];
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
@@ -62,19 +78,21 @@ abstract class EppCommand extends Command
     protected function executeEppOperation(callable $operation, ?string $newPassword = null): int
     {
         $service = EppConnectionService::fromConfig();
+        $exitCode = self::FAILURE;
 
         try {
             $connection = $service->connect($newPassword, $this->option('logdir'));
-            $result = $operation($connection);
+            $exitCode = $operation($connection) ?? self::SUCCESS;
 
-            return $result ?? self::SUCCESS;
+            return $exitCode;
         } catch (eppException $e) {
             $this->error($e->getMessage());
             $this->printConditions(json_decode($e->getReason() ?? '', true));
 
-            return self::FAILURE;
+            return $exitCode = self::FAILURE;
         } finally {
             $service->disconnect();
+            $this->recordHistory($exitCode);
         }
     }
 
@@ -265,71 +283,280 @@ abstract class EppCommand extends Command
         return $date;
     }
 
-    /**
-     * Resolve an option value, falling back to a prompt if not provided.
-     * Tracks whether interactive input was used.
-     */
-    protected function askIfMissing(string $name, callable $prompt): mixed
+    protected function isInteractive(): bool
     {
-        $value = $this->option($name);
-
-        if (is_array($value) ? empty($value) : ($value === null)) {
-            $value = $prompt();
-            $this->hadInteractiveInput = true;
-        }
-
-        $this->resolvedOptions[$name] = $value;
-
-        return $value;
+        return $this->input->isInteractive();
     }
 
     /**
-     * Manually track a resolved option value for CLI equivalent output.
+     * Resolve a single text value.
+     *
+     * Interactive: prompt, pre-filled with the command-line value, else $default.
+     * Non-interactive: the command-line value only.
      */
-    protected function trackOption(string $name, mixed $value, bool $interactive = false): void
+    protected function resolveText(string $option, string $label, bool $required = false, ?string $default = null, string $hint = '', ?\Closure $validate = null): ?string
     {
-        if ($interactive) {
-            $this->hadInteractiveInput = true;
+        $value = $this->option($option);
+
+        if ($this->isInteractive()) {
+            $value = text($label, default: (string) ($value ?? $default ?? ''), required: $required, validate: $validate, hint: $hint);
+        } elseif ($required && ($value === null || $value === '')) {
+            $this->missingOptions[] = $option;
+        } elseif ($value !== null && $validate && ($error = $validate($value))) {
+            $this->inputErrors[] = "--{$option}: {$error}";
         }
 
+        return $this->resolvedOptions[$option] = $value;
+    }
+
+    /**
+     * Resolve a secret value (hidden input).
+     *
+     * Interactive: if a value was given on the command line, pressing Enter keeps it.
+     */
+    protected function resolveSecret(string $option, string $label, bool $required = false, string $hint = '', ?\Closure $validate = null): ?string
+    {
+        $value = $this->option($option);
+
+        if ($this->isInteractive()) {
+            $given = $value;
+            $input = password(
+                $label,
+                required: $required && $given === null,
+                validate: $validate ? fn (string $v) => ($v === '' && $given !== null) ? null : $validate($v) : null,
+                hint: $given !== null ? 'Press Enter to use the value given on the command line' : $hint,
+            );
+            $value = $input === '' ? $given : $input;
+        } elseif ($required && ($value === null || $value === '')) {
+            $this->missingOptions[] = $option;
+        } elseif ($value !== null && $validate && ($error = $validate($value))) {
+            $this->inputErrors[] = "--{$option}: {$error}";
+        }
+
+        return $this->resolvedOptions[$option] = $value;
+    }
+
+    /**
+     * Resolve a value from a fixed set of choices.
+     *
+     * @param  array<string, string>  $choices  value => label
+     */
+    protected function resolveChoice(string $option, string $label, array $choices, bool $required = true, ?string $default = null): ?string
+    {
+        $value = $this->option($option);
+
+        if ($this->isInteractive()) {
+            $preselected = $value ?? $default;
+            $value = select($label, $choices, default: array_key_exists((string) $preselected, $choices) ? $preselected : null);
+        } elseif ($value === null || $value === '') {
+            if ($required) {
+                $this->missingOptions[] = $option;
+            }
+        } elseif (! array_key_exists($value, $choices)) {
+            $this->inputErrors[] = "--{$option} must be one of: ".implode(', ', array_keys($choices));
+        }
+
+        return $this->resolvedOptions[$option] = $value;
+    }
+
+    /**
+     * Resolve a multi-value option.
+     *
+     * Interactive: one prompt per item, pre-filled with the command-line values (else $default);
+     * clearing an item removes it, then further items can be added until an empty input
+     * ($min is enforced here). Non-interactive: the command-line values only.
+     *
+     * @param  list<string>  $default
+     * @return list<string>
+     */
+    protected function resolveList(string $option, string $label, bool $required = false, int $min = 0, array $default = [], string $hint = ''): array
+    {
+        $values = array_values(array_filter((array) $this->option($option), fn ($v) => $v !== null && $v !== ''));
+
+        if ($this->isInteractive()) {
+            $values = $this->promptList($label, $values ?: $default, max($min, $required ? 1 : 0), $hint);
+        } elseif ($required && count($values) === 0) {
+            $this->missingOptions[] = $option;
+        }
+
+        return $this->resolvedOptions[$option] = $values;
+    }
+
+    /**
+     * Interactively edit a list: one prompt per existing item (clear to remove),
+     * then add items until an empty input.
+     *
+     * @param  list<string>  $items
+     * @return list<string>
+     */
+    protected function promptList(string $label, array $items, int $min = 0, string $hint = ''): array
+    {
+        $result = [];
+        foreach (array_values($items) as $index => $existing) {
+            $item = trim(text("{$label} #".($index + 1).':', default: (string) $existing, hint: 'Clear to remove'));
+            if ($item !== '') {
+                $result[] = $item;
+            }
+        }
+
+        while (true) {
+            $mustAdd = count($result) < $min;
+            $item = trim(text(
+                ($result ? "Add another {$label}" : $label).($mustAdd ? ':' : ' (leave empty to finish):'),
+                required: $mustAdd,
+                hint: $hint,
+            ));
+            if ($item === '') {
+                break;
+            }
+            $result[] = $item;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Resolve a yes/no flag (VALUE_NONE option).
+     */
+    protected function resolveFlag(string $option, string $label, bool $default = false): bool
+    {
+        $value = (bool) $this->option($option);
+
+        if ($this->isInteractive()) {
+            $value = confirm($label, default: $value || $default);
+        }
+
+        return $this->resolvedOptions[$option] = $value;
+    }
+
+    /**
+     * Override the value recorded for an option (e.g. a computed diff in update commands).
+     */
+    protected function setResolvedOption(string $name, mixed $value): void
+    {
         $this->resolvedOptions[$name] = $value;
     }
 
     /**
-     * Print the equivalent CLI command if any input was gathered interactively.
+     * Report missing or invalid options gathered in non-interactive mode.
+     */
+    protected function validateInput(): bool
+    {
+        if ($this->missingOptions) {
+            $this->error('Missing required option(s): '.implode(', ', array_map(fn ($o) => "--{$o}", array_unique($this->missingOptions))));
+        }
+        foreach ($this->inputErrors as $error) {
+            $this->error($error);
+        }
+
+        return ! $this->missingOptions && ! $this->inputErrors;
+    }
+
+    /**
+     * Resolve the NIS2 verification report.
+     *
+     * Interactive: offers to attach a report, pre-filled from the command line.
+     *
+     * @throws InvalidArgumentException
+     */
+    protected function resolveVerificationReport(): ?atEppVerificationReport
+    {
+        if (! $this->isInteractive()) {
+            return $this->buildVerificationReport();
+        }
+
+        $this->setResolvedOption('verification-report-status', null);
+        $fields = ['result', 'date', 'method', 'reference', 'agent'];
+
+        if (! confirm('Attach a NIS2 verification report?', default: $this->hasVerificationReportOptions())) {
+            foreach ($fields as $field) {
+                $this->setResolvedOption("verification-report-{$field}", null);
+            }
+
+            return null;
+        }
+
+        $result = select(
+            'Verification result:',
+            ['success' => 'Success', 'failure' => 'Failure'],
+            default: $this->option('verification-report-result') ?? $this->option('verification-report-status') ?? 'success',
+        );
+        $this->setResolvedOption('verification-report-result', $result);
+        $date = $this->resolveText('verification-report-date', 'Verification date (ISO 8601):', required: true, default: gmdate('Y-m-d\TH:i:s\Z'));
+        $method = $this->resolveText('verification-report-method', 'Verification method:');
+        $reference = $this->resolveText('verification-report-reference', 'Verification reference:');
+        $agent = $this->resolveText('verification-report-agent', 'Verification agent:');
+
+        return new atEppVerificationReport($result, $date, $method ?: null, $reference ?: null, $agent ?: null);
+    }
+
+    /**
+     * Print the non-interactive equivalent of an interactive run.
      */
     protected function printCliEquivalent(): void
     {
-        if (! $this->hadInteractiveInput || ! $this->input->isInteractive()) {
+        if (! $this->isInteractive()) {
             return;
         }
 
-        $parts = [$this->getName()];
-
-        foreach ($this->resolvedOptions as $name => $value) {
-            $this->appendOptionParts($parts, $name, $value);
-        }
-
-        $definition = $this->getDefinition();
-        foreach ($definition->getOptions() as $option) {
-            $name = $option->getName();
-            if (isset($this->resolvedOptions[$name])) {
-                continue;
-            }
-            if (in_array($name, ['help', 'quiet', 'verbose', 'version', 'ansi', 'no-ansi', 'no-interaction'], true)) {
-                continue;
-            }
-            $value = $this->input->getOption($name);
-            if ($value === $option->getDefault()) {
-                continue;
-            }
-            $this->appendOptionParts($parts, $name, $value);
-        }
-
         $this->newLine();
-        $this->line('CLI: php bin/epp '.implode(' ', $parts));
+        $this->line('CLI: '.$this->buildCommandLine());
     }
 
+    /**
+     * Append the non-interactive equivalent of this run to the history file.
+     */
+    protected function recordHistory(int $exitCode): void
+    {
+        $history = CommandHistory::inWorkingDirectory();
+
+        if (! $history->append($this->buildCommandLine(), $exitCode)) {
+            $this->io->getErrorStyle()->warning('Could not write command history to '.$history->path());
+        }
+    }
+
+    /**
+     * Build the replayable non-interactive command line (secrets masked).
+     */
+    protected function buildCommandLine(): string
+    {
+        $parts = [$this->binary(), $this->getName(), '-n'];
+
+        foreach ($this->getDefinition()->getOptions() as $option) {
+            $name = $option->getName();
+            if (in_array($name, self::GLOBAL_OPTIONS, true)) {
+                continue;
+            }
+
+            if (array_key_exists($name, $this->resolvedOptions)) {
+                $value = $this->resolvedOptions[$name];
+            } else {
+                $value = $this->input->getOption($name);
+                if ($value === $option->getDefault()) {
+                    continue;
+                }
+            }
+
+            if (in_array($name, static::SECRET_OPTIONS, true) && $value !== null && $value !== '') {
+                $value = '***';
+            }
+
+            $this->appendOptionParts($parts, $name, $value);
+        }
+
+        return implode(' ', $parts);
+    }
+
+    private function binary(): string
+    {
+        $script = $_SERVER['argv'][0] ?? 'epp';
+
+        return is_file($script) && ! is_executable($script) ? 'php '.$script : $script;
+    }
+
+    /**
+     * @param  list<string>  $parts
+     */
     private function appendOptionParts(array &$parts, string $name, mixed $value): void
     {
         if ($value === null || $value === '' || $value === false || $value === []) {
@@ -342,22 +569,16 @@ abstract class EppCommand extends Command
             return;
         }
 
-        if (is_array($value)) {
-            foreach ($value as $v) {
-                if ($v !== null && $v !== '') {
-                    $parts[] = '--'.$name.'='.$this->escapeOptionValue((string) $v);
-                }
+        foreach ((array) $value as $item) {
+            if ($item !== null && $item !== '') {
+                $parts[] = '--'.$name.'='.$this->escapeOptionValue((string) $item);
             }
-
-            return;
         }
-
-        $parts[] = '--'.$name.'='.$this->escapeOptionValue((string) $value);
     }
 
     private function escapeOptionValue(string $value): string
     {
-        if (preg_match('/[\s\'\"\\\\!$`]/', $value)) {
+        if (preg_match('/[^A-Za-z0-9_.,:@\/+=-]/', $value)) {
             return "'".str_replace("'", "'\\''", $value)."'";
         }
 

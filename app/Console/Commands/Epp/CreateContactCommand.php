@@ -10,9 +10,6 @@ use Metaregistrar\EPP\atEppCreateContactRequest;
 use Metaregistrar\EPP\eppContactPostalInfo;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\select;
-use function Laravel\Prompts\text;
-
 class CreateContactCommand extends EppCommand
 {
     protected function configure(): void
@@ -38,39 +35,26 @@ class CreateContactCommand extends EppCommand
 
     protected function handle(): int
     {
-        $name = $this->askIfMissing('name', fn () => text('Enter contact name:', required: true));
+        $name = $this->resolveText('name', 'Contact name:', required: true);
+        $org = $this->resolveText('org', 'Organisation name:');
+        $street = $this->resolveList('street', 'Street address', required: true);
+        $city = $this->resolveText('city', 'City:', required: true);
+        $postalcode = $this->resolveText('postalcode', 'Postal code:', required: true);
+        $sp = $this->resolveText('sp', 'State/Province:');
+        $country = $this->resolveText('country', 'Country code (e.g. AT):', required: true);
+        $email = $this->resolveText('email', 'Email address:', required: true);
+        $phone = $this->resolveText('voice', 'Phone number:');
+        $type = $this->resolveChoice('type', 'Contact type:', ['privateperson' => 'Private Person', 'organisation' => 'Organisation', 'role' => 'Role']);
 
-        $street = $this->option('street');
-        $interactiveStreet = empty($street);
-        if ($interactiveStreet) {
-            $street = [text('Enter street address:', required: true)];
-        }
-        $this->trackOption('street', $street, $interactiveStreet);
-
-        $city = $this->askIfMissing('city', fn () => text('Enter city:', required: true));
-        $postalcode = $this->askIfMissing('postalcode', fn () => text('Enter postal code:', required: true));
-        $country = $this->askIfMissing('country', fn () => text('Enter country code (e.g. AT):', required: true));
-        $email = $this->askIfMissing('email', fn () => text('Enter email address:', required: true));
-        $type = $this->askIfMissing('type', fn () => select(
-            'Select contact type:',
-            ['privateperson' => 'Private Person', 'organisation' => 'Organisation', 'role' => 'Role'],
-        ));
-
-        if (! in_array($type, ['privateperson', 'organisation', 'role'])) {
-            $this->error('--type must be one of: privateperson, organisation, role');
+        try {
+            $verificationReport = $this->resolveVerificationReport();
+        } catch (InvalidArgumentException $e) {
+            $this->error($e->getMessage());
 
             return self::FAILURE;
         }
 
-        $org = $this->askIfMissing('org', fn () => text('Organisation name:'));
-        $sp = $this->askIfMissing('sp', fn () => text('State/Province:'));
-        $phone = $this->askIfMissing('voice', fn () => text('Phone number:'));
-
-        try {
-            $verificationReport = $this->buildVerificationReport();
-        } catch (InvalidArgumentException $e) {
-            $this->error($e->getMessage());
-
+        if (! $this->validateInput()) {
             return self::FAILURE;
         }
 

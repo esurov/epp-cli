@@ -5,8 +5,6 @@ namespace App\Console\Commands\Epp;
 use App\EppCommand;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\password;
-
 class ChangePasswordCommand extends EppCommand
 {
     protected function configure(): void
@@ -21,15 +19,18 @@ class ChangePasswordCommand extends EppCommand
 
     protected function handle(): int
     {
-        $newPassword = $this->askIfMissing('newpassword', fn () => password('Enter the new password (8-16 chars):', required: true));
+        $newPassword = $this->resolveSecret(
+            'newpassword',
+            'New password (8-16 chars):',
+            required: true,
+            validate: fn (string $value) => $this->isValidToken($value, 8, 16) ? null : 'must be 8-16 characters, without leading, trailing or double whitespace',
+        );
 
-        $this->printCliEquivalent();
-
-        if (! $this->isValidToken($newPassword, 8, 16)) {
-            $this->error('--newpassword must be between 8 and 16 characters');
-
+        if (! $this->validateInput()) {
             return self::FAILURE;
         }
+
+        $this->printCliEquivalent();
 
         return $this->executeEppOperation(function ($connection) {
             $this->line('SUCCESS: The EPP-Password has been changed');

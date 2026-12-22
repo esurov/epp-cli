@@ -7,9 +7,6 @@ use Metaregistrar\EPP\atEppDomain;
 use Metaregistrar\EPP\atEppTransferRequest;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\password;
-use function Laravel\Prompts\text;
-
 class TransferRequestDomainCommand extends EppCommand
 {
     protected function configure(): void
@@ -25,8 +22,12 @@ class TransferRequestDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->askIfMissing('domain', fn () => text('Enter the domain name:', required: true));
-        $auth = $this->askIfMissing('authinfo', fn () => password('Enter the authorization code (optional, press Enter to skip):'));
+        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+        $auth = $this->resolveSecret('authinfo', 'Authorization code:', hint: 'Optional, press Enter to skip');
+
+        if (! $this->validateInput()) {
+            return self::FAILURE;
+        }
 
         $this->printCliEquivalent();
 

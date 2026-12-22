@@ -6,8 +6,6 @@ use App\EppCommand;
 use Metaregistrar\EPP\atEppPollRequest;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\confirm;
-
 class PollMessageCommand extends EppCommand
 {
     protected function configure(): void
@@ -22,14 +20,7 @@ class PollMessageCommand extends EppCommand
 
     protected function handle(): int
     {
-        $deleteAfterPoll = $this->option('delete-after-poll');
-        $interactiveDelete = false;
-
-        if (! $deleteAfterPoll && ! $this->input->getOption('no-interaction')) {
-            $deleteAfterPoll = confirm('Delete messages after polling?', false);
-            $interactiveDelete = true;
-        }
-        $this->trackOption('delete-after-poll', $deleteAfterPoll, $interactiveDelete);
+        $deleteAfterPoll = $this->resolveFlag('delete-after-poll', 'Delete messages after polling?');
 
         $this->printCliEquivalent();
 

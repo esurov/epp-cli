@@ -7,8 +7,6 @@ use Metaregistrar\EPP\atEppContactHandle;
 use Metaregistrar\EPP\eppInfoContactRequest;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\text;
-
 class InfoContactCommand extends EppCommand
 {
     protected function configure(): void
@@ -23,7 +21,11 @@ class InfoContactCommand extends EppCommand
 
     protected function handle(): int
     {
-        $id = $this->askIfMissing('id', fn () => text('Enter the contact ID:', required: true));
+        $id = $this->resolveText('id', 'Contact ID:', required: true);
+
+        if (! $this->validateInput()) {
+            return self::FAILURE;
+        }
 
         $this->printCliEquivalent();
 
