@@ -53,7 +53,7 @@ jobs:
             spc_url: https://dl.static-php.dev/static-php-cli/spc-bin/nightly/spc-linux-aarch64
           - os: macos
             arch: aarch64
-            runner: macos-14
+            runner: macos-15
             spc_url: https://dl.static-php.dev/static-php-cli/spc-bin/nightly/spc-macos-aarch64
           - os: macos
             arch: x86_64
@@ -81,6 +81,16 @@ jobs:
 
       - name: Check environment
         run: ./spc doctor --auto-fix || true
+
+      # doctor's pkg-config install can fail silently; spc needs its own pkg-config.
+      - name: Install pkg-config
+        run: |
+          for i in 1 2 3; do
+            ./spc install-pkg pkg-config && break
+            echo "Attempt $i failed, retrying in 15s..."
+            sleep 15
+          done
+          ./spc doctor || true
 
       - name: Download PHP sources
         run: |
