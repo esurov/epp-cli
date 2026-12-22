@@ -238,7 +238,7 @@ abstract class EppCommand extends Command
      */
     protected function printCliEquivalent(): void
     {
-        if (! $this->hadInteractiveInput) {
+        if (! $this->hadInteractiveInput || ! $this->input->isInteractive()) {
             return;
         }
 
