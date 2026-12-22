@@ -183,8 +183,29 @@ HANDLE=$(php bin/epp contact:create \
   --output-handle-only)
 php bin/epp domain:create --domain=example.at --registrant=$HANDLE
 
-# Update contact
+# Update contact (only changed fields are sent)
 php bin/epp contact:update --id=CONTACT001 --email=new@example.at
+
+# NIS2: create a contact with State/Province and a verification report
+php bin/epp contact:create \
+  --name="Jane Doe" \
+  --street="Main Street 1" \
+  --city=Vienna \
+  --sp=Wien \
+  --postalcode=1010 \
+  --country=AT \
+  --email=jane@example.at \
+  --type=privateperson \
+  --verification-report-result=success \
+  --verification-report-date=2026-01-15T10:30:00Z \
+  --verification-report-method="ID document check" \
+  --verification-report-reference=REF-123 \
+  --verification-report-agent="Verification Agent"
+
+# NIS2: submit a verification report without changing the contact
+php bin/epp contact:update --id=CONTACT001 \
+  --verification-report-result=success \
+  --verification-report-date=2026-01-15T10:30:00Z
 
 # Delete contact
 php bin/epp contact:delete --id=CONTACT001

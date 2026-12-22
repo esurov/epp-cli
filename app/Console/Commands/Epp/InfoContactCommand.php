@@ -97,13 +97,6 @@ class InfoContactCommand extends EppCommand
                 $this->line("ATTR: voice: $phone");
             }
             $this->line('ATTR: email: '.($contact->getEmail() ?: 'n/a'));
-            if ($fax = $contact->getFax()) {
-                $this->line("ATTR: fax: $fax");
-            }
-
-            $this->line('ATTR: disclose: phone '.(1 - $response->getWhoisHidePhone()));
-            $this->line('ATTR: disclose: fax '.(1 - $response->getWhoisHideFax()));
-            $this->line('ATTR: disclose: email '.(1 - $response->getWhoisHideEmail()));
 
             if ($type = $response->getPersonType()) {
                 $this->line("ATTR: type: $type");

@@ -3,12 +3,15 @@
 namespace App;
 
 use App\Services\EppConnectionService;
+use InvalidArgumentException;
+use Metaregistrar\EPP\atEppVerificationReport;
 use Metaregistrar\EPP\eppException;
 use Metaregistrar\EPP\eppHost;
 use Metaregistrar\EPP\eppRequest;
 use Metaregistrar\EPP\eppSecdns;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
@@ -73,6 +76,65 @@ abstract class EppCommand extends Command
         } finally {
             $service->disconnect();
         }
+    }
+
+    /**
+     * Register the NIS2 verification report options (at-ext-verification).
+     */
+    protected function addVerificationReportOptions(): static
+    {
+        return $this
+            ->addOption('verification-report-result', null, InputOption::VALUE_REQUIRED, 'NIS2 verification result (success|failure)')
+            ->addOption('verification-report-date', null, InputOption::VALUE_REQUIRED, 'Verification date (ISO 8601, e.g. 2024-01-15T10:30:00Z)')
+            ->addOption('verification-report-method', null, InputOption::VALUE_REQUIRED, 'Verification method description')
+            ->addOption('verification-report-reference', null, InputOption::VALUE_REQUIRED, 'Verification report reference identifier')
+            ->addOption('verification-report-agent', null, InputOption::VALUE_REQUIRED, 'Verification agent name')
+            ->addOption('verification-report-status', null, InputOption::VALUE_REQUIRED, 'Deprecated alias of --verification-report-result');
+    }
+
+    /**
+     * Whether any verification report option was given.
+     */
+    protected function hasVerificationReportOptions(): bool
+    {
+        foreach (['result', 'status', 'date', 'method', 'reference', 'agent'] as $field) {
+            if ($this->option("verification-report-{$field}") !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Build the verification report from the options, or null if none were given.
+     *
+     * @throws InvalidArgumentException
+     */
+    protected function buildVerificationReport(): ?atEppVerificationReport
+    {
+        if (! $this->hasVerificationReportOptions()) {
+            return null;
+        }
+
+        $result = $this->option('verification-report-result') ?? $this->option('verification-report-status');
+
+        if (! in_array($result, [atEppVerificationReport::AT_VERIFICATION_RESULT_SUCCESS, atEppVerificationReport::AT_VERIFICATION_RESULT_FAILURE], true)) {
+            throw new InvalidArgumentException('--verification-report-result must be one of: success, failure');
+        }
+
+        $date = $this->option('verification-report-date');
+        if (! $date) {
+            throw new InvalidArgumentException('--verification-report-date is required when submitting a verification report');
+        }
+
+        return new atEppVerificationReport(
+            $result,
+            $date,
+            $this->option('verification-report-method'),
+            $this->option('verification-report-reference'),
+            $this->option('verification-report-agent'),
+        );
     }
 
     /**

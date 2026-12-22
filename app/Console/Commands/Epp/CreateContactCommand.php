@@ -3,14 +3,13 @@
 namespace App\Console\Commands\Epp;
 
 use App\EppCommand;
+use InvalidArgumentException;
 use Metaregistrar\EPP\atEppContact;
 use Metaregistrar\EPP\atEppCreateContactExtension;
 use Metaregistrar\EPP\atEppCreateContactRequest;
-use Metaregistrar\EPP\atEppVerificationReport;
 use Metaregistrar\EPP\eppContactPostalInfo;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
 
@@ -31,14 +30,7 @@ class CreateContactCommand extends EppCommand
             ->addOption('org', null, InputOption::VALUE_REQUIRED, 'Organisation name')
             ->addOption('sp', null, InputOption::VALUE_REQUIRED, 'State/Province')
             ->addOption('voice', null, InputOption::VALUE_REQUIRED, 'Phone number')
-            ->addOption('fax', null, InputOption::VALUE_REQUIRED, 'Fax number')
-            ->addOption('disclose-phone', null, InputOption::VALUE_REQUIRED, 'Disclose phone in WHOIS (0|1)')
-            ->addOption('disclose-fax', null, InputOption::VALUE_REQUIRED, 'Disclose fax in WHOIS (0|1)')
-            ->addOption('disclose-email', null, InputOption::VALUE_REQUIRED, 'Disclose email in WHOIS (0|1)')
-            ->addOption('verification-report-status', null, InputOption::VALUE_REQUIRED, 'Verification report result (success|failure)')
-            ->addOption('verification-report-date', null, InputOption::VALUE_REQUIRED, 'Verification date (ISO 8601, e.g. 2024-01-15T10:30:00Z)')
-            ->addOption('verification-report-reference', null, InputOption::VALUE_REQUIRED, 'Verification report reference identifier')
-            ->addOption('verification-report-agent', null, InputOption::VALUE_REQUIRED, 'Verification agent name')
+            ->addVerificationReportOptions()
             ->addOption('cltrid', null, InputOption::VALUE_REQUIRED, 'Client transaction ID (4-64 chars)')
             ->addOption('output-handle-only', null, InputOption::VALUE_NONE, 'Only output the contact handle (for scripting)')
             ->addOption('logdir', null, InputOption::VALUE_REQUIRED, 'Directory for EPP log files');
@@ -73,49 +65,20 @@ class CreateContactCommand extends EppCommand
         $org = $this->askIfMissing('org', fn () => text('Organisation name:'));
         $sp = $this->askIfMissing('sp', fn () => text('State/Province:'));
         $phone = $this->askIfMissing('voice', fn () => text('Phone number:'));
-        $fax = $this->askIfMissing('fax', fn () => text('Fax number:'));
 
-        $hideEmail = $this->resolveDiscloseFlag('disclose-email')
-            ?? ! confirm('Hide email in WHOIS?', default: false);
-        $hidePhone = $this->resolveDiscloseFlag('disclose-phone')
-            ?? ! confirm('Hide phone in WHOIS?', default: false);
-        $hideFax = $this->resolveDiscloseFlag('disclose-fax')
-            ?? ! confirm('Hide fax in WHOIS?', default: false);
+        try {
+            $verificationReport = $this->buildVerificationReport();
+        } catch (InvalidArgumentException $e) {
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
 
         $this->printCliEquivalent();
 
-        return $this->executeEppOperation(function ($connection) use ($name, $street, $city, $postalcode, $country, $email, $type, $org, $sp, $phone, $fax, $hideEmail, $hidePhone, $hideFax) {
+        return $this->executeEppOperation(function ($connection) use ($name, $street, $city, $postalcode, $country, $email, $type, $org, $sp, $phone, $verificationReport) {
             $postalInfo = new eppContactPostalInfo($name, $city, $country, $org, $street, $sp ?: null, $postalcode);
-            $contact = new atEppContact($postalInfo, $type, $email, $phone, $fax, $hideEmail, $hidePhone, $hideFax);
-
-            if ($hideEmail || $hidePhone || $hideFax) {
-                $contact->setDisclose(0);
-            }
-
-            $verificationStatus = $this->option('verification-report-status');
-            if ($verificationStatus) {
-                if (! in_array($verificationStatus, ['success', 'failure'])) {
-                    $this->error('--verification-report-status must be one of: success, failure');
-
-                    return self::FAILURE;
-                }
-
-                $verificationDate = $this->option('verification-report-date');
-                if (! $verificationDate) {
-                    $this->error('--verification-report-date is required when using --verification-report-status');
-
-                    return self::FAILURE;
-                }
-
-                $verificationReport = new atEppVerificationReport(
-                    $verificationStatus,
-                    $verificationDate,
-                    null,
-                    $this->option('verification-report-reference'),
-                    $this->option('verification-report-agent'),
-                );
-                $contact->setVerificationReport($verificationReport);
-            }
+            $contact = new atEppContact($postalInfo, $type, $email, $phone, verificationReport: $verificationReport);
 
             $ext = new atEppCreateContactExtension($contact);
             $request = new atEppCreateContactRequest($contact, $ext);
@@ -148,16 +111,5 @@ class CreateContactCommand extends EppCommand
                 $this->line("ATTR: ID: $id");
             }
         });
-    }
-
-    private function resolveDiscloseFlag(string $option): ?bool
-    {
-        $rawValue = $this->option($option);
-
-        if ($rawValue !== null) {
-            return $rawValue == 0;
-        }
-
-        return false;
     }
 }

@@ -144,10 +144,6 @@ CONTACT1=$($EPP contact:create \
     --type privateperson \
     --org "" \
     --voice "+43.1234567" \
-    --fax "" \
-    --disclose-phone 1 \
-    --disclose-fax 1 \
-    --disclose-email 1 \
     --output-handle-only \
     -n 2>&1 | tr -d '[:space:]')
 if [ -n "$CONTACT1" ]; then
@@ -245,12 +241,9 @@ CONTACT_VR=$($EPP contact:create \
     --type privateperson \
     --org "" \
     --voice "+43.5551234" \
-    --fax "" \
-    --disclose-phone 1 \
-    --disclose-fax 1 \
-    --disclose-email 1 \
-    --verification-report-status success \
+    --verification-report-result success \
     --verification-report-date "$VERIFICATION_DATE" \
+    --verification-report-method "Test ID check" \
     --verification-report-reference "REF-${TIMESTAMP}" \
     --verification-report-agent "Test Verification Agent" \
     --output-handle-only \
@@ -273,8 +266,9 @@ step "10. Verification report – update contact with report"
 assert_success "Update contact ${CONTACT1} with verification report" \
     contact:update \
     --id "$CONTACT1" \
-    --verification-report-status success \
+    --verification-report-result success \
     --verification-report-date "$VERIFICATION_DATE" \
+    --verification-report-method "Test ID check" \
     --verification-report-reference "UPD-REF-${TIMESTAMP}" \
     --verification-report-agent "Update Verification Agent" || true
 
@@ -293,16 +287,12 @@ assert_failure "Create contact with verification status but no date" \
     --type privateperson \
     --org "" \
     --voice "" \
-    --fax "" \
-    --disclose-phone 1 \
-    --disclose-fax 1 \
-    --disclose-email 1 \
-    --verification-report-status success || true
+    --verification-report-result success || true
 
 assert_failure "Update contact with verification status but no date" \
     contact:update \
     --id "$CONTACT1" \
-    --verification-report-status failure || true
+    --verification-report-result failure || true
 
 # ---------------------------------------------------------------------------
 # Phase 8e: Get info on Contact #1
@@ -326,10 +316,6 @@ CONTACT2=$($EPP contact:create \
     --type organisation \
     --org "Test Org GmbH" \
     --voice "+43.9876543" \
-    --fax "" \
-    --disclose-phone 1 \
-    --disclose-fax 1 \
-    --disclose-email 1 \
     --output-handle-only \
     -n 2>&1 | tr -d '[:space:]')
 if [ -n "$CONTACT2" ]; then

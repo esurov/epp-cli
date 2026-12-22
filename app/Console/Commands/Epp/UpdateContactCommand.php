@@ -3,26 +3,31 @@
 namespace App\Console\Commands\Epp;
 
 use App\EppCommand;
+use InvalidArgumentException;
 use Metaregistrar\EPP\atEppContact;
 use Metaregistrar\EPP\atEppContactHandle;
 use Metaregistrar\EPP\atEppUpdateContactExtension;
 use Metaregistrar\EPP\atEppUpdateContactRequest;
-use Metaregistrar\EPP\atEppVerificationReport;
 use Metaregistrar\EPP\eppContactPostalInfo;
 use Metaregistrar\EPP\eppInfoContactRequest;
 use Symfony\Component\Console\Input\InputOption;
 
-use function Laravel\Prompts\confirm;
 use function Laravel\Prompts\select;
 use function Laravel\Prompts\text;
 
 class UpdateContactCommand extends EppCommand
 {
+    /** @var list<string> */
+    private const CONTACT_OPTIONS = [
+        'name', 'street', 'city', 'postalcode', 'country', 'email', 'type', 'org', 'sp', 'voice',
+    ];
+
     protected function configure(): void
     {
         $this
             ->setName('contact:update')
             ->setDescription('Update an existing contact')
+            ->setHelp('Only changed fields are sent. To submit a NIS2 verification report without changing the contact, pass only --id and the --verification-report-* options.')
             ->addOption('id', null, InputOption::VALUE_REQUIRED, 'Contact ID to update')
             ->addOption('name', null, InputOption::VALUE_REQUIRED, 'Contact name')
             ->addOption('street', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Street address')
@@ -34,14 +39,7 @@ class UpdateContactCommand extends EppCommand
             ->addOption('org', null, InputOption::VALUE_REQUIRED, 'Organisation name')
             ->addOption('sp', null, InputOption::VALUE_REQUIRED, 'State/Province')
             ->addOption('voice', null, InputOption::VALUE_REQUIRED, 'Phone number')
-            ->addOption('fax', null, InputOption::VALUE_REQUIRED, 'Fax number')
-            ->addOption('disclose-phone', null, InputOption::VALUE_REQUIRED, 'Disclose phone in WHOIS (0|1)')
-            ->addOption('disclose-fax', null, InputOption::VALUE_REQUIRED, 'Disclose fax in WHOIS (0|1)')
-            ->addOption('disclose-email', null, InputOption::VALUE_REQUIRED, 'Disclose email in WHOIS (0|1)')
-            ->addOption('verification-report-status', null, InputOption::VALUE_REQUIRED, 'Verification report result (success|failure)')
-            ->addOption('verification-report-date', null, InputOption::VALUE_REQUIRED, 'Verification date (ISO 8601, e.g. 2024-01-15T10:30:00Z)')
-            ->addOption('verification-report-reference', null, InputOption::VALUE_REQUIRED, 'Verification report reference identifier')
-            ->addOption('verification-report-agent', null, InputOption::VALUE_REQUIRED, 'Verification agent name')
+            ->addVerificationReportOptions()
             ->addOption('cltrid', null, InputOption::VALUE_REQUIRED, 'Client transaction ID (4-64 chars)')
             ->addOption('logdir', null, InputOption::VALUE_REQUIRED, 'Directory for EPP log files');
     }
@@ -57,83 +55,79 @@ class UpdateContactCommand extends EppCommand
             return self::FAILURE;
         }
 
-        return $this->executeEppOperation(function ($connection) use ($id) {
+        try {
+            $verificationReport = $this->buildVerificationReport();
+        } catch (InvalidArgumentException $e) {
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
+
+        return $this->executeEppOperation(function ($connection) use ($id, $verificationReport) {
             $handle = new atEppContactHandle($id);
 
-            // Fetch existing contact to merge with provided values
             $infoRequest = new eppInfoContactRequest($handle);
             $infoResponse = $connection->request($infoRequest);
             $existingContact = $infoResponse->getContact();
             $existingPostal = $existingContact->getPostalInfo(0);
 
-            $interactive = $this->hasNoContactOptions();
+            $existingStreets = [];
+            for ($i = 0; $i < $existingPostal->getStreetCount(); $i++) {
+                $existingStreets[] = $existingPostal->getStreet($i);
+            }
+
+            $existing = [
+                'name' => $existingPostal->getName(),
+                'org' => $existingPostal->getOrganisationName(),
+                'street' => $existingStreets,
+                'sp' => $existingPostal->getProvince(),
+                'city' => $existingPostal->getCity(),
+                'postalcode' => $existingPostal->getZipcode(),
+                'country' => $existingPostal->getCountrycode(),
+                'type' => $infoResponse->getPersonType(),
+                'email' => $existingContact->getEmail(),
+                'voice' => $existingContact->getVoice(),
+            ];
+
+            $interactive = ! $this->hasContactOptions() && ! $this->hasVerificationReportOptions();
 
             $name = $this->option('name')
-                ?? ($interactive ? text('Contact name:', default: $existingPostal->getName() ?? '', required: true) : $existingPostal->getName());
+                ?? ($interactive ? text('Contact name:', default: $existing['name'] ?? '', required: true) : $existing['name']);
 
             $org = $this->option('org')
-                ?? ($interactive ? text('Organisation name:', default: $existingPostal->getOrganisationName() ?? '') : $existingPostal->getOrganisationName());
+                ?? ($interactive ? text('Organisation name:', default: $existing['org'] ?? '') : $existing['org']);
 
             $street = $this->option('street');
             if (empty($street)) {
-                $existingStreets = [];
-                for ($i = 0; $i < $existingPostal->getStreetCount(); $i++) {
-                    $existingStreets[] = $existingPostal->getStreet($i);
-                }
-
-                if ($interactive) {
-                    $street = [text('Street address:', default: implode(', ', $existingStreets), required: true)];
-                } else {
-                    $street = $existingStreets;
-                }
+                $street = $interactive
+                    ? [text('Street address:', default: implode(', ', $existingStreets), required: true)]
+                    : $existingStreets;
             }
 
             $sp = $this->option('sp')
-                ?? ($interactive ? text('State/Province:', default: $existingPostal->getProvince() ?? '') : $existingPostal->getProvince());
+                ?? ($interactive ? text('State/Province:', default: $existing['sp'] ?? '') : $existing['sp']);
 
             $city = $this->option('city')
-                ?? ($interactive ? text('City:', default: $existingPostal->getCity() ?? '', required: true) : $existingPostal->getCity());
+                ?? ($interactive ? text('City:', default: $existing['city'] ?? '', required: true) : $existing['city']);
 
             $postalcode = $this->option('postalcode')
-                ?? ($interactive ? text('Postal code:', default: $existingPostal->getZipcode() ?? '', required: true) : $existingPostal->getZipcode());
+                ?? ($interactive ? text('Postal code:', default: $existing['postalcode'] ?? '', required: true) : $existing['postalcode']);
 
             $country = $this->option('country')
-                ?? ($interactive ? text('Country code (e.g. AT):', default: $existingPostal->getCountrycode() ?? '', required: true) : $existingPostal->getCountrycode());
+                ?? ($interactive ? text('Country code (e.g. AT):', default: $existing['country'] ?? '', required: true) : $existing['country']);
 
-            $existingType = $infoResponse->getPersonType();
             $type = $this->option('type')
                 ?? ($interactive ? select(
                     'Contact type:',
                     ['privateperson' => 'Private Person', 'organisation' => 'Organisation', 'role' => 'Role'],
-                    $existingType,
-                ) : $existingType);
+                    $existing['type'],
+                ) : $existing['type']);
 
             $email = $this->option('email')
-                ?? ($interactive ? text('Email address:', default: $existingContact->getEmail() ?? '', required: true) : $existingContact->getEmail());
+                ?? ($interactive ? text('Email address:', default: $existing['email'] ?? '', required: true) : $existing['email']);
 
             $phone = $this->option('voice')
-                ?? ($interactive ? text('Phone number:', default: $existingContact->getVoice() ?? '') : $existingContact->getVoice());
-
-            $fax = $this->option('fax')
-                ?? ($interactive ? text('Fax number:', default: $existingContact->getFax() ?? '') : $existingContact->getFax());
-
-            $hideEmail = $this->option('disclose-email') !== null
-                ? ($this->option('disclose-email') == 0)
-                : ($interactive
-                    ? ! confirm('Hide email in WHOIS?', default: (bool) $infoResponse->getWhoisHideEmail())
-                    : $infoResponse->getWhoisHideEmail());
-
-            $hidePhone = $this->option('disclose-phone') !== null
-                ? ($this->option('disclose-phone') == 0)
-                : ($interactive
-                    ? ! confirm('Hide phone in WHOIS?', default: (bool) $infoResponse->getWhoisHidePhone())
-                    : $infoResponse->getWhoisHidePhone());
-
-            $hideFax = $this->option('disclose-fax') !== null
-                ? ($this->option('disclose-fax') == 0)
-                : ($interactive
-                    ? ! confirm('Hide fax in WHOIS?', default: (bool) $infoResponse->getWhoisHideFax())
-                    : $infoResponse->getWhoisHideFax());
+                ?? ($interactive ? text('Phone number:', default: $existing['voice'] ?? '') : $existing['voice']);
 
             if ($interactive) {
                 $this->trackOption('name', $name, true);
@@ -146,46 +140,36 @@ class UpdateContactCommand extends EppCommand
                 $this->trackOption('type', $type, true);
                 $this->trackOption('email', $email, true);
                 $this->trackOption('voice', $phone, true);
-                $this->trackOption('fax', $fax, true);
-                $this->trackOption('disclose-email', $hideEmail ? '0' : '1', true);
-                $this->trackOption('disclose-phone', $hidePhone ? '0' : '1', true);
-                $this->trackOption('disclose-fax', $hideFax ? '0' : '1', true);
-                $this->printCliEquivalent();
-            } else {
-                $this->printCliEquivalent();
             }
+
+            $contactChanged = $this->differs($name, $existing['name'])
+                || $this->differs($org, $existing['org'])
+                || array_map('strval', $street) !== array_map('strval', $existingStreets)
+                || $this->differs($sp, $existing['sp'])
+                || $this->differs($city, $existing['city'])
+                || $this->differs($postalcode, $existing['postalcode'])
+                || $this->differs($country, $existing['country'])
+                || $this->differs($email, $existing['email'])
+                || $this->differs($phone, $existing['voice']);
+
+            $typeChanged = $this->differs($type, $existing['type']);
+
+            if (! $contactChanged && ! $typeChanged && ! $verificationReport) {
+                $this->line('Nothing to update: no changes and no verification report given.');
+
+                return self::SUCCESS;
+            }
+
+            $this->printCliEquivalent();
 
             $postalInfo = new eppContactPostalInfo($name, $city, $country, $org, $street, $sp ?: null, $postalcode);
-            $contact = new atEppContact($postalInfo, $type, $email, $phone, $fax, $hideEmail, $hidePhone, $hideFax);
-            $contact->setDisclose(($hideEmail || $hidePhone || $hideFax) ? 0 : 1);
+            $contact = new atEppContact($postalInfo, $type, $email, $phone, verificationReport: $verificationReport);
 
-            $verificationStatus = $this->option('verification-report-status');
-            if ($verificationStatus) {
-                if (! in_array($verificationStatus, ['success', 'failure'])) {
-                    $this->error('--verification-report-status must be one of: success, failure');
+            $ext = ($typeChanged || $verificationReport)
+                ? new atEppUpdateContactExtension($contact, null, $typeChanged)
+                : null;
 
-                    return self::FAILURE;
-                }
-
-                $verificationDate = $this->option('verification-report-date');
-                if (! $verificationDate) {
-                    $this->error('--verification-report-date is required when using --verification-report-status');
-
-                    return self::FAILURE;
-                }
-
-                $verificationReport = new atEppVerificationReport(
-                    $verificationStatus,
-                    $verificationDate,
-                    null,
-                    $this->option('verification-report-reference'),
-                    $this->option('verification-report-agent'),
-                );
-                $contact->setVerificationReport($verificationReport);
-            }
-
-            $ext = new atEppUpdateContactExtension($contact);
-            $request = new atEppUpdateContactRequest($handle, null, null, $contact, $ext);
+            $request = new atEppUpdateContactRequest($handle, null, null, $contactChanged ? $contact : null, $ext);
             $this->applyCltrid($request, $this->option('cltrid'));
 
             $response = $connection->request($request);
@@ -204,19 +188,19 @@ class UpdateContactCommand extends EppCommand
         });
     }
 
-    private function hasNoContactOptions(): bool
+    private function hasContactOptions(): bool
     {
-        $contactOptions = [
-            'name', 'street', 'city', 'postalcode', 'country', 'email',
-            'type', 'org', 'sp', 'voice', 'fax', 'disclose-phone', 'disclose-fax', 'disclose-email',
-        ];
-
-        foreach ($contactOptions as $option) {
+        foreach (self::CONTACT_OPTIONS as $option) {
             if ($this->option($option) !== null && $this->option($option) !== []) {
-                return false;
+                return true;
             }
         }
 
-        return true;
+        return false;
+    }
+
+    private function differs(mixed $new, mixed $old): bool
+    {
+        return (string) $new !== (string) $old;
     }
 }
