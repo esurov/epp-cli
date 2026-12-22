@@ -14,7 +14,7 @@ class EppConnectionService
 
     public const MODE_PLAIN = 'unencrypted TCP';
 
-    /** @var list<string> Probe order, most secure first. */
+    /** @var list<string> Probe order, most secure first. Fallbacks are used for local servers only. */
     private const MODES = [self::MODE_TLS, self::MODE_TLS_UNVERIFIED, self::MODE_PLAIN];
 
     private ?atEppConnection $connection = null;
@@ -43,15 +43,19 @@ class EppConnectionService
     }
 
     /**
-     * Connect and log in, probing TLS, TLS without certificate verification and plain TCP
-     * in that order. The first mode that yields an EPP greeting is used.
+     * Connect and log in. For local servers (localhost, private networks) TLS, TLS without
+     * certificate verification and plain TCP are probed in that order and the first mode that
+     * yields an EPP greeting is used. Remote servers require verified TLS, so that a network
+     * attacker cannot force a downgrade and capture the credentials.
      */
     public function connect(?string $newPassword = null, ?string $logDir = null): atEppConnection
     {
         $effectiveLogDir = $logDir ?: $this->logDir;
         $failures = [];
 
-        foreach (self::MODES as $mode) {
+        $modes = $this->isLocalServer() ? self::MODES : [self::MODE_TLS];
+
+        foreach ($modes as $mode) {
             try {
                 $this->connection = $this->open($mode, $effectiveLogDir);
                 $this->mode = $mode;
@@ -66,7 +70,9 @@ class EppConnectionService
         }
 
         if (! $this->connection) {
-            throw new eppException("Connection to {$this->hostname}:{$this->port} failed (".implode('; ', $failures).')');
+            $hint = count($modes) === 1 ? ' Remote servers require a verified TLS connection.' : '';
+
+            throw new eppException("Connection to {$this->hostname}:{$this->port} failed (".implode('; ', $failures).').'.$hint);
         }
 
         $this->connection->setUsername($this->username);
@@ -92,6 +98,44 @@ class EppConnectionService
     public function isSecure(): bool
     {
         return $this->mode === self::MODE_TLS;
+    }
+
+    /**
+     * Whether the server is on this machine or a private network: localhost, or a host name
+     * whose addresses are all loopback, private or link-local.
+     */
+    private function isLocalServer(): bool
+    {
+        $host = strtolower(trim($this->hostname, '[]'));
+
+        if ($host === 'localhost' || str_ends_with($host, '.localhost')) {
+            return true;
+        }
+
+        $addresses = filter_var($host, FILTER_VALIDATE_IP) ? [$host] : (gethostbynamel($host) ?: []);
+
+        foreach ($addresses as $address) {
+            if (! $this->isLocalAddress($address)) {
+                return false;
+            }
+        }
+
+        return $addresses !== [];
+    }
+
+    private function isLocalAddress(string $address): bool
+    {
+        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE) === false) {
+            return true;
+        }
+
+        if (filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            return str_starts_with($address, '127.') || str_starts_with($address, '169.254.');
+        }
+
+        $lower = strtolower($address);
+
+        return $lower === '::1' || str_starts_with($lower, 'fe80:');
     }
 
     private function open(string $mode, string $logDir): atEppConnection
