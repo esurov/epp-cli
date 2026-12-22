@@ -55,10 +55,6 @@ jobs:
             arch: aarch64
             runner: macos-15
             spc_url: https://dl.static-php.dev/static-php-cli/spc-bin/nightly/spc-macos-aarch64
-          - os: macos
-            arch: x86_64
-            runner: macos-15-intel
-            spc_url: https://dl.static-php.dev/static-php-cli/spc-bin/nightly/spc-macos-x86_64
 
     steps:
       - uses: actions/checkout@v4
@@ -139,6 +135,5 @@ jobs:
             artifacts/epp-cli-linux-x86_64/epp-cli-linux-x86_64
             artifacts/epp-cli-linux-aarch64/epp-cli-linux-aarch64
             artifacts/epp-cli-macos-aarch64/epp-cli-macos-aarch64
-            artifacts/epp-cli-macos-x86_64/epp-cli-macos-x86_64
           fail_on_unmatched_files: false
           generate_release_notes: true
