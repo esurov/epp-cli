@@ -21,7 +21,6 @@ class CreateContactCommand extends EppCommand
         $this
             ->setName('contact:create')
             ->setDescription('Create a new contact')
-            ->addOption('id', null, InputOption::VALUE_REQUIRED, 'Contact handle/ID (server-generated if omitted)')
             ->addOption('name', null, InputOption::VALUE_REQUIRED, 'Contact name')
             ->addOption('street', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Street address (can be specified multiple times)')
             ->addOption('city', null, InputOption::VALUE_REQUIRED, 'City')
@@ -36,7 +35,6 @@ class CreateContactCommand extends EppCommand
             ->addOption('disclose-phone', null, InputOption::VALUE_REQUIRED, 'Disclose phone in WHOIS (0|1)')
             ->addOption('disclose-fax', null, InputOption::VALUE_REQUIRED, 'Disclose fax in WHOIS (0|1)')
             ->addOption('disclose-email', null, InputOption::VALUE_REQUIRED, 'Disclose email in WHOIS (0|1)')
-            ->addOption('pw', null, InputOption::VALUE_REQUIRED, 'Authorization info (password) for the contact')
             ->addOption('verification-report-status', null, InputOption::VALUE_REQUIRED, 'Verification report result (success|failure)')
             ->addOption('verification-report-date', null, InputOption::VALUE_REQUIRED, 'Verification date (ISO 8601, e.g. 2024-01-15T10:30:00Z)')
             ->addOption('verification-report-reference', null, InputOption::VALUE_REQUIRED, 'Verification report reference identifier')
@@ -86,21 +84,9 @@ class CreateContactCommand extends EppCommand
 
         $this->printCliEquivalent();
 
-        $pw = $this->option('pw');
-
-        $id = $this->option('id');
-
-        return $this->executeEppOperation(function ($connection) use ($id, $name, $street, $city, $postalcode, $country, $email, $type, $org, $sp, $phone, $fax, $hideEmail, $hidePhone, $hideFax, $pw) {
+        return $this->executeEppOperation(function ($connection) use ($name, $street, $city, $postalcode, $country, $email, $type, $org, $sp, $phone, $fax, $hideEmail, $hidePhone, $hideFax) {
             $postalInfo = new eppContactPostalInfo($name, $city, $country, $org, $street, $sp ?: null, $postalcode);
             $contact = new atEppContact($postalInfo, $type, $email, $phone, $fax, $hideEmail, $hidePhone, $hideFax);
-
-            if ($id) {
-                $contact->setId($id);
-            }
-
-            if ($pw) {
-                $contact->setPassword($pw);
-            }
 
             if ($hideEmail || $hidePhone || $hideFax) {
                 $contact->setDisclose(0);
