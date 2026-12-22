@@ -131,8 +131,8 @@ class SelfUpdateCommand extends Command
 
     private function resolveAssetName(): string
     {
-        $pharPath = \Phar::running(false);
-        if ($pharPath !== '') {
+        // Static binaries (PHAR embedded in a micro PHP runtime) also report a running PHAR.
+        if (PHP_SAPI !== 'micro' && \Phar::running(false) !== '') {
             return 'epp-cli.phar';
         }
 
