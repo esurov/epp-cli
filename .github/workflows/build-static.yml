@@ -69,37 +69,20 @@ jobs:
           curl -fSL "${{ matrix.spc_url }}" -o spc
           chmod +x spc
 
-      - name: Install system dependencies (Linux)
+      - name: Build micro.sfx (Linux, in Alpine)
         if: matrix.os == 'linux'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq build-essential automake autoconf libtool pkg-config cmake
-
-      - name: Check environment
-        run: ./spc doctor --auto-fix || true
-
-      # doctor's pkg-config install can fail silently; spc needs its own pkg-config.
-      - name: Install pkg-config
-        run: |
-          for i in 1 2 3; do
-            ./spc install-pkg pkg-config && break
-            echo "Attempt $i failed, retrying in 15s..."
-            sleep 15
-          done
-          ./spc doctor || true
-
-      - name: Download PHP sources
-        run: |
-          for i in 1 2 3; do
-            ./spc download --with-php="${PHP_VERSION}" --for-extensions="${EXTENSIONS}" --prefer-pre-built && break
-            echo "Attempt $i failed, retrying in 15s..."
-            sleep 15
-          done
+          docker run --rm -v "$PWD":/w -w /w -e PHP_VERSION -e EXTENSIONS -e GITHUB_TOKEN \
+            alpine:3.21 .github/scripts/build-micro.sh
+          sudo chown -R "$(id -u):$(id -g)" .
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build micro.sfx
-        run: ./spc build "${EXTENSIONS}" --build-micro
+      - name: Build micro.sfx (macOS)
+        if: matrix.os == 'macos'
+        run: .github/scripts/build-micro.sh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Combine into static binary
         run: |
