@@ -18,7 +18,7 @@ class UpdateDomainCommand extends EppCommand
 {
     /** @var list<string> Options describing a change (all but --domain, --cltrid, --logdir). */
     private const CHANGE_OPTIONS = [
-        'registrant', 'addns', 'delns', 'addtechc', 'deltechc', 'addstatus', 'delstatus',
+        'registrant', 'parkplatz', 'addns', 'delns', 'addtechc', 'deltechc', 'addstatus', 'delstatus',
         'authinfo', 'addsecdns', 'delsecdns', 'delsecdns-all', 'restore',
     ];
 
@@ -31,6 +31,7 @@ class UpdateDomainCommand extends EppCommand
             ->addOption('domain', null, InputOption::VALUE_REQUIRED, 'Domain name to update')
             ->addOption('addns', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Add nameserver (format: ns/ip/ip)')
             ->addOption('delns', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Remove nameserver')
+            ->addParkplatzOption()
             ->addOption('addstatus', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Add status (format: statusname or statusname/message)')
             ->addOption('delstatus', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Remove status')
             ->addOption('registrant', null, InputOption::VALUE_REQUIRED, 'Change registrant')
@@ -55,6 +56,12 @@ class UpdateDomainCommand extends EppCommand
             return self::FAILURE;
         }
 
+        if (! $this->isInteractive() && $this->option('parkplatz') && ($this->option('addns') || $this->option('delns'))) {
+            $this->error('Either --parkplatz or --addns/--delns allowed, not both');
+
+            return self::FAILURE;
+        }
+
         if (! $this->isInteractive() && ! $this->hasChanges($this->optionValues())) {
             $this->error('Nothing to update: give at least one of '.implode(', ', array_map(fn ($o) => "--{$o}", self::CHANGE_OPTIONS)));
 
@@ -72,6 +79,19 @@ class UpdateDomainCommand extends EppCommand
 
             foreach ($values as $option => $value) {
                 $this->setResolvedOption($option, $value);
+            }
+
+            if ($values['parkplatz']) {
+                if (! $this->isInteractive()) {
+                    [$values['addns'], $values['delns']] = $this->diffByKey($this->currentNameservers($connection, $domain), self::PARKPLATZ_NAMESERVERS);
+                }
+                $this->setResolvedOption('addns', []);
+                $this->setResolvedOption('delns', []);
+                $values['parkplatz'] = false;
+
+                if (! $values['addns'] && ! $values['delns']) {
+                    $this->line('Nameservers are already set to Parkplatz.');
+                }
             }
 
             if (! $this->hasChanges($values)) {
@@ -142,12 +162,16 @@ class UpdateDomainCommand extends EppCommand
         $values['registrant'] = $registrant !== $currentRegistrant ? $registrant : null;
 
         // Nameservers (compared by host name; glue may be given as ns/ip/ip)
-        $currentNs = array_map(fn (eppHost $host) => $host->getHostname(), $info->getDomainNameservers() ?? []);
-        $nameservers = $this->promptList(
-            'Nameserver',
-            $this->applyListChanges($currentNs, $this->option('addns'), $this->option('delns')),
-            hint: 'Format: ns.example.com or ns.example.com/1.2.3.4',
-        );
+        $currentNs = $this->hostnames($info);
+        $onParkplatz = $currentNs && ! array_filter($this->diffByKey($currentNs, self::PARKPLATZ_NAMESERVERS));
+        $values['parkplatz'] = $this->resolveParkplatz(default: $onParkplatz);
+        $nameservers = $values['parkplatz']
+            ? self::PARKPLATZ_NAMESERVERS
+            : $this->promptList(
+                'Nameserver',
+                $this->applyListChanges($currentNs, $this->option('addns'), $this->option('delns')),
+                hint: 'Format: ns.example.com or ns.example.com/1.2.3.4',
+            );
         [$values['addns'], $values['delns']] = $this->diffByKey($currentNs, $nameservers);
 
         // Tech contacts
@@ -196,6 +220,24 @@ class UpdateDomainCommand extends EppCommand
         $values['addsecdns'] = $this->promptList('DNSSEC record to add', (array) $this->option('addsecdns'), hint: "Format: keyTag=>12345, alg=>13, digestType=>2, digest=>'ABC...'");
 
         return $values;
+    }
+
+    /**
+     * Host names of the domain's current nameservers.
+     *
+     * @return list<string>
+     */
+    private function hostnames(eppInfoDomainResponse $info): array
+    {
+        return array_map(fn (eppHost $host) => $host->getHostname(), $info->getDomainNameservers() ?? []);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function currentNameservers($connection, string $domain): array
+    {
+        return $this->hostnames($connection->request(new eppInfoDomainRequest(new atEppDomain($domain))));
     }
 
     /**

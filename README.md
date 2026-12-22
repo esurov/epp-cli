@@ -156,10 +156,17 @@ php bin/epp domain:create \
   --techc=TECH001 \
   --authinfo='s3cretAuth!'
 
+# Create a domain on the nic.at parking nameservers (parkplatz1-3.nic.at)
+php bin/epp domain:create --domain=example.at --parkplatz \
+  --registrant=REG001 --techc=TECH001 --authinfo='s3cretAuth!'
+
 # Update domain (add/remove nameservers, contacts, statuses, DNSSEC)
 php bin/epp domain:update --domain=example.at --addns=ns3.example.com
 php bin/epp domain:update --domain=example.at --restore
 php bin/epp domain:update --domain=example.at --delsecdns-all
+
+# Move a domain to the parking nameservers (replaces all current nameservers)
+php bin/epp domain:update --domain=example.at --parkplatz
 
 # Delete domain
 php bin/epp domain:delete --domain=example.at --scheduledate=now

@@ -99,6 +99,25 @@ abstract class EppCommand extends Command
         }
     }
 
+    /** @var list<string> nic.at parking nameservers ("Parkplatz"). */
+    protected const PARKPLATZ_NAMESERVERS = ['parkplatz1.nic.at', 'parkplatz2.nic.at', 'parkplatz3.nic.at'];
+
+    /**
+     * Register the --parkplatz option (use the nic.at parking nameservers).
+     */
+    protected function addParkplatzOption(): static
+    {
+        return $this->addOption('parkplatz', null, InputOption::VALUE_NONE, 'Use the nic.at parking nameservers ('.implode(', ', self::PARKPLATZ_NAMESERVERS).')');
+    }
+
+    /**
+     * Resolve the Parkplatz checkbox.
+     */
+    protected function resolveParkplatz(bool $default = false): bool
+    {
+        return $this->resolveFlag('parkplatz', '[x] Parkplatz: use nic.at parking nameservers ('.implode(', ', self::PARKPLATZ_NAMESERVERS).')?', $default);
+    }
+
     /**
      * Register the NIS2 verification report options (at-ext-verification).
      */

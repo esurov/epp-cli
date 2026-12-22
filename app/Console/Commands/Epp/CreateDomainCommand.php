@@ -17,6 +17,7 @@ class CreateDomainCommand extends EppCommand
             ->setDescription('Create a new domain')
             ->addOption('domain', null, InputOption::VALUE_REQUIRED, 'Domain name to create')
             ->addOption('nameserver', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Nameserver (format: ns/ip/ip)')
+            ->addParkplatzOption()
             ->addOption('registrant', null, InputOption::VALUE_REQUIRED, 'Registrant contact handle')
             ->addOption('techc', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Tech contact handle(s)')
             ->addOption('authinfo', null, InputOption::VALUE_REQUIRED, 'Authorization info')
@@ -28,7 +29,19 @@ class CreateDomainCommand extends EppCommand
     protected function handle(): int
     {
         $domain = $this->resolveText('domain', 'Domain name:', required: true);
-        $nameservers = $this->resolveList('nameserver', 'Nameserver', required: true, min: 2, hint: 'Format: ns.example.com or ns.example.com/1.2.3.4');
+
+        if (! $this->isInteractive() && $this->option('parkplatz') && $this->option('nameserver')) {
+            $this->error('Either --parkplatz or --nameserver allowed, not both');
+
+            return self::FAILURE;
+        }
+
+        if ($this->resolveParkplatz()) {
+            $nameservers = self::PARKPLATZ_NAMESERVERS;
+            $this->setResolvedOption('nameserver', []);
+        } else {
+            $nameservers = $this->resolveList('nameserver', 'Nameserver', required: true, min: 2, hint: 'Format: ns.example.com or ns.example.com/1.2.3.4');
+        }
         $registrant = $this->resolveText('registrant', 'Registrant contact handle:', required: true);
         $techContacts = $this->resolveList('techc', 'Tech contact handle', required: true);
         $authinfo = $this->resolveSecret('authinfo', 'Authorization info:', required: true);
