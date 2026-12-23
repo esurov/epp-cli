@@ -28,6 +28,7 @@ class EppConnectionService
         private string $password,
         private int $timeout = 10,
         private string $logDir = '',
+        private ?ConnectionModeCache $modeCache = null,
     ) {}
 
     public static function fromConfig(): self
@@ -39,6 +40,7 @@ class EppConnectionService
             password: Config::get('epp.password'),
             timeout: Config::get('epp.timeout'),
             logDir: Config::get('epp.log_dir') ?? '',
+            modeCache: ConnectionModeCache::inUserCacheDirectory(),
         );
     }
 
@@ -47,18 +49,26 @@ class EppConnectionService
      * certificate verification and plain TCP are probed in that order and the first mode that
      * yields an EPP greeting is used. Remote servers require verified TLS, so that a network
      * attacker cannot force a downgrade and capture the credentials.
+     *
+     * The mode that worked for a local server is remembered and tried first next time, so a
+     * local registry with a self-signed certificate is not hit by a failed TLS attempt (which
+     * it logs as a write error) on every run.
      */
     public function connect(?string $newPassword = null, ?string $logDir = null): atEppConnection
     {
         $effectiveLogDir = $logDir ?: $this->logDir;
         $failures = [];
 
-        $modes = $this->isLocalServer() ? self::MODES : [self::MODE_TLS];
+        $local = $this->isLocalServer();
+        $modes = $local ? $this->localProbeOrder() : [self::MODE_TLS];
 
         foreach ($modes as $mode) {
             try {
                 $this->connection = $this->open($mode, $effectiveLogDir);
                 $this->mode = $mode;
+                if ($local) {
+                    $this->modeCache?->put($this->hostname, $this->port, $mode);
+                }
                 break;
             } catch (eppException $e) {
                 $failures[] = "{$mode}: {$e->getMessage()}";
@@ -85,6 +95,22 @@ class EppConnectionService
         $this->connection->login();
 
         return $this->connection;
+    }
+
+    /**
+     * Probe order for a local server: the remembered mode first, then the others, most secure first.
+     *
+     * @return list<string>
+     */
+    private function localProbeOrder(): array
+    {
+        $remembered = $this->modeCache?->get($this->hostname, $this->port);
+
+        if (! in_array($remembered, self::MODES, true)) {
+            return self::MODES;
+        }
+
+        return array_values(array_unique([$remembered, ...self::MODES]));
     }
 
     /**

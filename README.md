@@ -95,7 +95,7 @@ EPP_LOG_DIR=
 | `EPP_TIMEOUT` | `10` | Connection timeout in seconds |
 | `EPP_LOG_DIR` | | Directory for EPP XML logs (disabled when empty) |
 
-The connection mode is detected automatically. Remote servers (such as `epp.nic.at`) always require TLS with certificate verification. For local servers (`localhost`, loopback, private and link-local addresses) the CLI tries verified TLS, then TLS without verification, then unencrypted TCP, and uses the first one that answers with an EPP greeting. With `-v` the CLI notes (on stderr) when a local server was reached without verified TLS. Network errors such as DNS failures or refused connections stop probing immediately.
+The connection mode is detected automatically. Remote servers (such as `epp.nic.at`) always require TLS with certificate verification. For local servers (`localhost`, loopback, private and link-local addresses) the CLI tries verified TLS, then TLS without verification, then unencrypted TCP, and uses the first one that answers with an EPP greeting. With `-v` the CLI notes (on stderr) when a local server was reached without verified TLS. Network errors such as DNS failures or refused connections stop probing immediately. The mode that worked for a local server is remembered in `~/.cache/epp-cli/connection-modes.json` (or under `$XDG_CACHE_HOME`) and tried first next time, so later runs connect on the first attempt; if it stops working, the CLI probes again. Delete the file to start over, e.g. after installing a valid certificate on the local server.
 
 ## Usage
 
