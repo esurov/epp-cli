@@ -269,9 +269,15 @@ $V err "verification report: invalid result" 'must be one of: success, failure' 
 $V err "verification report: date required" 'verification-report-date is required' contact:update --id X1-NICAT --verification-report-result success
 $V err "verification report: invalid date" 'is not an ISO 8601 date-time' contact:update --id X1-NICAT --verification-report-result success --verification-report-date yesterday
 $V err "verification report: impossible date" 'is not an ISO 8601 date-time' contact:update --id X1-NICAT --verification-report-result success --verification-report-date 2026-02-30T10:00:00Z
+$V err "verification report: method, reference and agent required" '--verification-report-method, --verification-report-reference, --verification-report-agent required' contact:update --id X1-NICAT --verification-report-result success --verification-report-date "$REPORT_DATE"
+$V err "verification report: missing agent reported" '--verification-report-agent required' contact:update --id X1-NICAT --verification-report-result success --verification-report-date "$REPORT_DATE" --verification-report-method video-ident --verification-report-reference REF-1
 $V err "verification report: date without time zone" 'is not an ISO 8601 date-time' contact:update --id X1-NICAT --verification-report-result success --verification-report-date 2026-01-15T10:30:00
 ca "Test Person" --verification-report-result success --verification-report-date 15.01.2026
 $V err "contact:create: invalid report date" 'is not an ISO 8601' contact:create "${CA[@]}"
+$V err "invalid domain name (space)" "'bad domain.at' is not a valid domain name" domain:info --domain "bad domain.at"
+$V err "invalid domain name (empty label)" "'a..at' is not a valid domain name" domain:create --domain a..at --registrant R --techc T --authinfo "$AUTH" --parkplatz
+$V err "invalid domain name (leading hyphen)" "is not a valid domain name" domain:check --domain=-x.at --domain ok.at
+$V err "invalid domain name in an update" "is not a valid domain name" domain:update --domain "x_y.at" --addns ns1.nic.at
 $V err "domain:delete: invalid --scheduledate" '--scheduledate must be one of: now, expiration' domain:delete --domain x.at --scheduledate tomorrow
 $V err "domain:create: invalid nameserver IP" "'999.1.1.1' is not a valid IPv4/IPv6 address" domain:create --domain x.at --registrant R --techc T --authinfo "$AUTH" --nameserver ns1.x.at/999.1.1.1 --nameserver ns2.x.at
 $V err "domain:create: invalid nameserver host" 'is not a host name' domain:create --domain x.at --registrant R --techc T --authinfo "$AUTH" --nameserver "not a host" --nameserver ns2.x.at
@@ -392,8 +398,6 @@ ca "Eve Email" --email not-an-email
 err "registry rejects an invalid email" 'Contact-InvalidEmail' contact:create "${CA[@]}"
 ca "Carl Country" --country XX
 err "registry rejects an invalid country" 'Contact-InvalidCountry' contact:create "${CA[@]}"
-ca "Rhea Reportless" --verification-report-result success --verification-report-date "$REPORT_DATE"
-err "registry requires method, reference and agent in a report" 'Invalid value \[unknown\] on \[method\]' contact:create "${CA[@]}"
 ca "Sam Single" --street "Weg 1" --name "Sam"
 err "registry rejects a single-word person name" 'Contact-InvalidName' contact:create "${CA[@]}"
 ca "Jürgen Müller"
@@ -461,7 +465,7 @@ D_CO="$P.co.at"
 D_OR="$P.or.at"
 D_UP="$(printf '%s' "$P-upper.at" | tr '[:lower:]' '[:upper:]')"
 D_IDN_U="müller-$P.at"
-D_IDN_A="$(php -r 'echo function_exists("idn_to_ascii") ? idn_to_ascii($argv[1]) : "";' "$D_IDN_U" 2>/dev/null)"
+D_IDN_A=""
 
 has "check several domains in one request" "^ATTR: $D_MAIN NO" domain:check --domain "$D_MAIN" --domain "$D_GLUE" --domain "$D_CO"
 then_has "  → second domain" "^ATTR: $D_GLUE NO"
@@ -482,13 +486,18 @@ ok "create a .co.at domain" domain:create --domain "$D_CO" --registrant "$C_REG"
 ok "create a .or.at domain" domain:create --domain "$D_OR" --registrant "$C_REG" --techc "$C_TECH" --authinfo "$AUTH" --parkplatz
 ok "create with an upper-case name" domain:create --domain "$D_UP" --registrant "$C_REG" --techc "$C_TECH" --authinfo "$AUTH" --parkplatz
 info_has "  → stored in lower case" "^ATTR: name: $(printf '%s' "$D_UP" | tr '[:upper:]' '[:lower:]')$" domain:info --domain "$D_UP"
-if [ -n "$D_IDN_A" ]; then
-    ok "create an IDN domain given in punycode" domain:create --domain "$D_IDN_A" --registrant "$C_REG" --techc "$C_TECH" --authinfo "$AUTH" --parkplatz
-else
-    skip "create an IDN domain given in punycode" "php intl extension not available to compute punycode"
-fi
-run domain:check --domain "$D_IDN_U"
-if [ "$RC" -eq 0 ] && matches ' (NO|YES)'; then pass "IDN domain given in Unicode"; else known "IDN domain names in Unicode are not converted to punycode"; fi
+has "check a Unicode domain name (converted to punycode)" "^ATTR: xn--mller-$P-[a-z0-9]+\.at NO" domain:check --domain "$D_IDN_U"
+D_IDN_A="$(printf '%s\n' "$OUT" | sed -n 's/^ATTR: \(xn--[^ ]*\) .*/\1/p')"
+ok "create an IDN domain given in Unicode, with an IDN glue nameserver" domain:create --domain "$D_IDN_U" --registrant "$C_REG" --techc "$C_TECH" \
+    --authinfo "$AUTH" --nameserver "ns1.$D_IDN_U/$GLUE_V4" --nameserver ns2.nic.at
+info_has "  → stored as punycode" "^ATTR: name: $D_IDN_A$" domain:info --domain "$D_IDN_U"
+then_has "  → glue host as punycode" "^ATTR: hostName: ns1.$D_IDN_A$"
+info_has "info by punycode name" "^ATTR: name: $D_IDN_A$" domain:info --domain "$D_IDN_A"
+ok "update an IDN domain by its Unicode name" domain:update --domain "$D_IDN_U" --addns ns3.nic.at
+ok "remove an IDN glue nameserver by its Unicode name" domain:update --domain "$D_IDN_U" --delns "ns1.$D_IDN_U"
+run domain:info --domain "$D_IDN_A"; then_lacks "  → removed" "hostName: ns1.$D_IDN_A"
+if grep -q -- "domain:create -n --domain='$D_IDN_U' " "$HISTORY"; then pass "  → history keeps the name as typed"; else fail "  → history keeps the name as typed" "$(tail -4 "$HISTORY")"; fi
+has "check a domain with ß (non-transitional: not mapped to ss)" "^ATTR: xn--strae-$P-[a-z0-9]+\.at " domain:check --domain "straße-$P.at"
 
 err "duplicate create fails" 'Domain-AlreadyExists' domain:create --domain "$D_MAIN" --registrant "$C_REG" --techc "$C_TECH" --authinfo "$AUTH" --parkplatz
 err "a single nameserver is refused by the registry" 'Domain-MissingNameservers' domain:create --domain "$P-onens.at" --registrant "$C_REG" --techc "$C_TECH" --authinfo "$AUTH" --nameserver ns1.nic.at

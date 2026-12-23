@@ -136,9 +136,9 @@ abstract class EppCommand extends Command
         return $this
             ->addOption('verification-report-result', null, InputOption::VALUE_REQUIRED, 'NIS2 verification result (success|failure)')
             ->addOption('verification-report-date', null, InputOption::VALUE_REQUIRED, 'Verification date (ISO 8601, e.g. 2024-01-15T10:30:00Z)')
-            ->addOption('verification-report-method', null, InputOption::VALUE_REQUIRED, 'Verification method description')
-            ->addOption('verification-report-reference', null, InputOption::VALUE_REQUIRED, 'Verification report reference identifier')
-            ->addOption('verification-report-agent', null, InputOption::VALUE_REQUIRED, 'Verification agent name')
+            ->addOption('verification-report-method', null, InputOption::VALUE_REQUIRED, 'Verification method description (required with a report)')
+            ->addOption('verification-report-reference', null, InputOption::VALUE_REQUIRED, 'Verification report reference identifier (required with a report)')
+            ->addOption('verification-report-agent', null, InputOption::VALUE_REQUIRED, 'Verification agent name (required with a report)')
             ->addOption('verification-report-status', null, InputOption::VALUE_REQUIRED, 'Deprecated alias of --verification-report-result');
     }
 
@@ -179,6 +179,14 @@ abstract class EppCommand extends Command
         }
         if ($error = $this->dateTimeError($date)) {
             throw new InvalidArgumentException("--verification-report-date: {$error}");
+        }
+
+        $missing = array_filter(
+            ['method', 'reference', 'agent'],
+            fn (string $field) => trim((string) $this->option("verification-report-{$field}")) === '',
+        );
+        if ($missing) {
+            throw new InvalidArgumentException(implode(', ', array_map(fn ($field) => "--verification-report-{$field}", $missing)).' required when submitting a verification report (nic.at policy)');
         }
 
         return new atEppVerificationReport(
@@ -285,10 +293,12 @@ abstract class EppCommand extends Command
     protected function parseNameserver(string $str): eppHost
     {
         $parts = array_map('trim', explode('/', $str));
-        $hostname = array_shift($parts);
+        $name = array_shift($parts);
 
-        if (! preg_match('/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}\.?$/i', $hostname)) {
-            throw new InvalidArgumentException("invalid nameserver '{$str}': '{$hostname}' is not a host name");
+        try {
+            $hostname = $this->toAscii($name);
+        } catch (InvalidArgumentException) {
+            throw new InvalidArgumentException("invalid nameserver '{$str}': '{$name}' is not a host name");
         }
 
         $addresses = array_values(array_filter($parts, fn ($part) => $part !== ''));
@@ -299,6 +309,46 @@ abstract class EppCommand extends Command
         }
 
         return new eppHost($hostname, $addresses ?: null);
+    }
+
+    /**
+     * Convert a domain or host name to its ASCII (punycode) form, e.g. müller.at → xn--mller-kva.at.
+     *
+     * @throws InvalidArgumentException when it is not a valid host name
+     */
+    protected function toAscii(string $name): string
+    {
+        $ascii = idn_to_ascii(trim($name), IDNA_NONTRANSITIONAL_TO_ASCII | IDNA_CHECK_BIDI | IDNA_CHECK_CONTEXTJ | IDNA_USE_STD3_RULES, INTL_IDNA_VARIANT_UTS46);
+
+        if ($ascii === false || ! preg_match('/^(?=.{1,253}\.?$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}\.?$/i', $ascii)) {
+            throw new InvalidArgumentException("'{$name}' is not a valid domain name");
+        }
+
+        return $ascii;
+    }
+
+    /**
+     * Validator for domain names (Unicode names are accepted and converted to punycode).
+     */
+    protected function domainError(string $value): ?string
+    {
+        try {
+            $this->toAscii($value);
+
+            return null;
+        } catch (InvalidArgumentException $e) {
+            return $e->getMessage();
+        }
+    }
+
+    /**
+     * Resolve the --domain option, converted to its ASCII (punycode) form.
+     */
+    protected function resolveDomain(string $label = 'Domain name:'): ?string
+    {
+        $domain = $this->resolveText('domain', $label, required: true, validate: fn (string $value) => $this->domainError($value));
+
+        return $domain !== null && $this->domainError($domain) === null ? $this->toAscii($domain) : $domain;
     }
 
     /**
@@ -579,11 +629,11 @@ abstract class EppCommand extends Command
         );
         $this->setResolvedOption('verification-report-result', $result);
         $date = $this->resolveText('verification-report-date', 'Verification date (ISO 8601):', required: true, default: gmdate('Y-m-d\TH:i:s\Z'), validate: fn (string $value) => $this->dateTimeError($value));
-        $method = $this->resolveText('verification-report-method', 'Verification method:');
-        $reference = $this->resolveText('verification-report-reference', 'Verification reference:');
-        $agent = $this->resolveText('verification-report-agent', 'Verification agent:');
+        $method = $this->resolveText('verification-report-method', 'Verification method:', required: true, hint: 'e.g. id-document, video-ident');
+        $reference = $this->resolveText('verification-report-reference', 'Verification reference:', required: true, hint: 'Your internal reference for this verification');
+        $agent = $this->resolveText('verification-report-agent', 'Verification agent:', required: true, hint: 'Who performed the verification');
 
-        return new atEppVerificationReport($result, $date, $method ?: null, $reference ?: null, $agent ?: null);
+        return new atEppVerificationReport($result, $date, $method, $reference, $agent);
     }
 
     /**

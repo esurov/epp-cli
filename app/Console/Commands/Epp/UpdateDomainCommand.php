@@ -48,7 +48,7 @@ class UpdateDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+        $domain = $this->resolveDomain();
 
         if ($this->option('delsecdns-all') && ! empty($this->option('delsecdns'))) {
             $this->error('Either --delsecdns-all or --delsecdns allowed, not both');
@@ -56,7 +56,7 @@ class UpdateDomainCommand extends EppCommand
             return self::FAILURE;
         }
 
-        foreach ($this->isInteractive() ? [] : ['addns' => 'nameserverError', 'addsecdns' => 'secdnsError', 'delsecdns' => 'secdnsError'] as $option => $validator) {
+        foreach ($this->isInteractive() ? [] : ['addns' => 'nameserverError', 'delns' => 'nameserverError', 'addsecdns' => 'secdnsError', 'delsecdns' => 'secdnsError'] as $option => $validator) {
             foreach ($this->option($option) as $value) {
                 if ($error = $this->{$validator}($value)) {
                     $this->addInputError("--{$option}: {$error}");
@@ -307,7 +307,9 @@ class UpdateDomainCommand extends EppCommand
      */
     private function itemKey(string $item): string
     {
-        return strtolower($this->baseName($item));
+        $name = $this->baseName($item);
+
+        return $this->domainError($name) === null ? strtolower($this->toAscii($name)) : strtolower($name);
     }
 
     private function formatSecdns(eppSecdns $key): string
@@ -354,7 +356,7 @@ class UpdateDomainCommand extends EppCommand
         }
 
         foreach ($values['delns'] ?? [] as $ns) {
-            $rem->addHost(new eppHost($this->baseName($ns)));
+            $rem->addHost(new eppHost($this->parseNameserver($ns)->getHostname()));
             $hasRem = true;
         }
 

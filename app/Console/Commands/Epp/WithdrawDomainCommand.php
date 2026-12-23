@@ -22,7 +22,7 @@ class WithdrawDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+        $domain = $this->resolveDomain();
         $deleteZone = $this->resolveFlag('deletezone', 'Also delete the zone?');
 
         if (! $this->validateInput()) {

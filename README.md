@@ -224,9 +224,13 @@ php bin/epp contact:create \
   --verification-report-agent="Verification Agent"
 
 # NIS2: submit a verification report without changing the contact
+# (nic.at requires method, reference and agent in every report)
 php bin/epp contact:update --id=CONTACT001 \
   --verification-report-result=success \
-  --verification-report-date=2026-01-15T10:30:00Z
+  --verification-report-date=2026-01-15T10:30:00Z \
+  --verification-report-method="Video identification" \
+  --verification-report-reference=REF-124 \
+  --verification-report-agent="Verification Agent"
 
 # Delete contact
 php bin/epp contact:delete --id=CONTACT001

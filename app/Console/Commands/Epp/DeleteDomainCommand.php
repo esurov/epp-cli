@@ -23,7 +23,7 @@ class DeleteDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->resolveText('domain', 'Domain name to delete:', required: true);
+        $domain = $this->resolveDomain('Domain name to delete:');
         $scheduledate = $this->resolveChoice('scheduledate', 'When should the domain be deleted?', ['now' => 'Now', 'expiration' => 'At expiration'], default: 'now');
 
         if (! $this->validateInput()) {

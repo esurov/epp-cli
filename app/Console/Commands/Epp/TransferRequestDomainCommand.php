@@ -22,7 +22,7 @@ class TransferRequestDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+        $domain = $this->resolveDomain();
         $auth = $this->resolveSecret('authinfo', 'Authorization code:', hint: 'Optional, press Enter to skip');
 
         if (! $this->validateInput()) {

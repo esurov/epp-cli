@@ -22,7 +22,7 @@ class InfoDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+        $domain = $this->resolveDomain();
 
         if (! $this->validateInput()) {
             return self::FAILURE;

@@ -28,7 +28,7 @@ class CreateDomainCommand extends EppCommand
 
     protected function handle(): int
     {
-        $domain = $this->resolveText('domain', 'Domain name:', required: true);
+        $domain = $this->resolveDomain();
 
         if (! $this->isInteractive() && $this->option('parkplatz') && $this->option('nameserver')) {
             $this->error('Either --parkplatz or --nameserver allowed, not both');
