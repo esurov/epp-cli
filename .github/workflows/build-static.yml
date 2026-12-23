@@ -39,6 +39,10 @@ jobs:
     name: Static ${{ matrix.os }}-${{ matrix.arch }}
     needs: build-phar
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    # Hosted macOS arm64 runners are often unavailable; a missing macOS binary must not
+    # fail the run (build it locally and attach it to the release instead).
+    continue-on-error: ${{ matrix.os == 'macos' }}
     strategy:
       fail-fast: false
       matrix:
