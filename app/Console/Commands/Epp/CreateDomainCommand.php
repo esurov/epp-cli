@@ -40,12 +40,12 @@ class CreateDomainCommand extends EppCommand
             $nameservers = self::PARKPLATZ_NAMESERVERS;
             $this->setResolvedOption('nameserver', []);
         } else {
-            $nameservers = $this->resolveList('nameserver', 'Nameserver', required: true, min: 2, hint: 'Format: ns.example.com or ns.example.com/1.2.3.4');
+            $nameservers = $this->resolveList('nameserver', 'Nameserver', required: true, min: 2, hint: 'Format: ns.example.com or ns.example.com/1.2.3.4/2001:db8::1', validate: fn (string $value) => $this->nameserverError($value));
         }
         $registrant = $this->resolveText('registrant', 'Registrant contact handle:', required: true);
         $techContacts = $this->resolveList('techc', 'Tech contact handle', required: true);
         $authinfo = $this->resolveSecret('authinfo', 'Authorization info:', required: true);
-        $secdnsOptions = $this->resolveList('secdns', 'DNSSEC record', hint: "Format: keyTag=>12345, alg=>13, digestType=>2, digest=>'ABC...'");
+        $secdnsOptions = $this->resolveList('secdns', 'DNSSEC record', hint: "Format: keyTag=>12345, alg=>13, digestType=>2, digest=>'ABC...'", validate: fn (string $value) => $this->secdnsError($value));
 
         if (! $this->validateInput()) {
             return self::FAILURE;
@@ -64,15 +64,11 @@ class CreateDomainCommand extends EppCommand
             $eppDomain->setAuthorisationCode($authinfo);
 
             foreach ($nameservers as $ns) {
-                foreach ($this->parseNameserver($ns) as $host) {
-                    $eppDomain->addHost($host);
-                }
+                $eppDomain->addHost($this->parseNameserver($ns));
             }
 
             foreach ($secdnsOptions as $secdnsStr) {
-                if ($secdns = $this->parseSecdns($secdnsStr)) {
-                    $eppDomain->addSecdns($secdns);
-                }
+                $eppDomain->addSecdns($this->parseSecdns($secdnsStr));
             }
 
             $request = new atEppCreateDomainRequest($eppDomain);

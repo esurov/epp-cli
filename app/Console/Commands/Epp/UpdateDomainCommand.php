@@ -56,6 +56,14 @@ class UpdateDomainCommand extends EppCommand
             return self::FAILURE;
         }
 
+        foreach ($this->isInteractive() ? [] : ['addns' => 'nameserverError', 'addsecdns' => 'secdnsError', 'delsecdns' => 'secdnsError'] as $option => $validator) {
+            foreach ($this->option($option) as $value) {
+                if ($error = $this->{$validator}($value)) {
+                    $this->addInputError("--{$option}: {$error}");
+                }
+            }
+        }
+
         if (! $this->isInteractive() && $this->option('parkplatz') && ($this->option('addns') || $this->option('delns'))) {
             $this->error('Either --parkplatz or --addns/--delns allowed, not both');
 
@@ -90,7 +98,11 @@ class UpdateDomainCommand extends EppCommand
                 $values['parkplatz'] = false;
 
                 if (! $values['addns'] && ! $values['delns']) {
-                    $this->line('Nameservers are already set to Parkplatz.');
+                    if ($this->isInteractive()) {
+                        $this->setResolvedOption('parkplatz', false);
+                    } else {
+                        $this->line('Nameservers are already set to Parkplatz.');
+                    }
                 }
             }
 
@@ -170,7 +182,8 @@ class UpdateDomainCommand extends EppCommand
             : $this->promptList(
                 'Nameserver',
                 $this->applyListChanges($currentNs, $this->option('addns'), $this->option('delns')),
-                hint: 'Format: ns.example.com or ns.example.com/1.2.3.4',
+                hint: 'Format: ns.example.com or ns.example.com/1.2.3.4/2001:db8::1',
+                validate: fn (string $value) => $this->nameserverError($value),
             );
         [$values['addns'], $values['delns']] = $this->diffByKey($currentNs, $nameservers);
 
@@ -214,10 +227,10 @@ class UpdateDomainCommand extends EppCommand
             }
             $values['delsecdns-all'] = $this->resolveFlag('delsecdns-all', 'Remove all DNSSEC records?');
             if (! $values['delsecdns-all']) {
-                $values['delsecdns'] = $this->promptList('DNSSEC record to remove', (array) $this->option('delsecdns'), hint: 'Copy a record from the list above');
+                $values['delsecdns'] = $this->promptList('DNSSEC record to remove', (array) $this->option('delsecdns'), hint: 'Copy a record from the list above', validate: fn (string $value) => $this->secdnsError($value));
             }
         }
-        $values['addsecdns'] = $this->promptList('DNSSEC record to add', (array) $this->option('addsecdns'), hint: "Format: keyTag=>12345, alg=>13, digestType=>2, digest=>'ABC...'");
+        $values['addsecdns'] = $this->promptList('DNSSEC record to add', (array) $this->option('addsecdns'), hint: "Format: keyTag=>12345, alg=>13, digestType=>2, digest=>'ABC...'", validate: fn (string $value) => $this->secdnsError($value));
 
         return $values;
     }
@@ -346,10 +359,8 @@ class UpdateDomainCommand extends EppCommand
         }
 
         foreach ($values['addns'] ?? [] as $ns) {
-            foreach ($this->parseNameserver($ns) as $host) {
-                $add->addHost($host);
-                $hasAdd = true;
-            }
+            $add->addHost($this->parseNameserver($ns));
+            $hasAdd = true;
         }
 
         foreach ($values['delstatus'] ?? [] as $status) {
@@ -374,17 +385,13 @@ class UpdateDomainCommand extends EppCommand
         }
 
         foreach ($values['addsecdns'] ?? [] as $secdnsStr) {
-            if ($secdns = $this->parseSecdns($secdnsStr)) {
-                $add->addSecdns($secdns);
-                $hasAdd = true;
-            }
+            $add->addSecdns($this->parseSecdns($secdnsStr));
+            $hasAdd = true;
         }
 
         foreach ($values['delsecdns'] ?? [] as $secdnsStr) {
-            if ($secdns = $this->parseSecdns($secdnsStr)) {
-                $rem->addSecdns($secdns);
-                $hasRem = true;
-            }
+            $rem->addSecdns($this->parseSecdns($secdnsStr));
+            $hasRem = true;
         }
 
         if ($values['delsecdns-all']) {

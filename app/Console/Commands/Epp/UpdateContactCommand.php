@@ -8,6 +8,7 @@ use Metaregistrar\EPP\atEppContact;
 use Metaregistrar\EPP\atEppContactHandle;
 use Metaregistrar\EPP\atEppUpdateContactExtension;
 use Metaregistrar\EPP\atEppUpdateContactRequest;
+use Metaregistrar\EPP\eppContact;
 use Metaregistrar\EPP\eppContactPostalInfo;
 use Metaregistrar\EPP\eppInfoContactRequest;
 use Symfony\Component\Console\Input\InputOption;
@@ -16,12 +17,14 @@ class UpdateContactCommand extends EppCommand
 {
     private const TYPES_ALLOWED = ['privateperson', 'organisation', 'role'];
 
+    protected const CLEARABLE_OPTIONS = ['org', 'sp', 'voice'];
+
     protected function configure(): void
     {
         $this
             ->setName('contact:update')
             ->setDescription('Update an existing contact')
-            ->setHelp('Only changed fields are sent. Interactive mode pre-fills each prompt with the command-line value, else the current registry value. To submit a NIS2 verification report without changing the contact, pass only --id and the --verification-report-* options with -n.')
+            ->setHelp('Only changed fields are sent. Interactive mode pre-fills each prompt with the command-line value, else the current registry value. Pass an empty value to delete an optional field, e.g. --org "" (also --sp, --voice). To submit a NIS2 verification report without changing the contact, pass only --id and the --verification-report-* options with -n.')
             ->addOption('id', null, InputOption::VALUE_REQUIRED, 'Contact ID to update')
             ->addOption('name', null, InputOption::VALUE_REQUIRED, 'Contact name')
             ->addOption('street', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Street address')
@@ -60,6 +63,10 @@ class UpdateContactCommand extends EppCommand
             }
         }
 
+        if (! $this->isInteractive() && count($this->option('street')) > 3) {
+            $this->addInputError('--street: at most 3 values allowed');
+        }
+
         if (! $this->validateInput()) {
             return self::FAILURE;
         }
@@ -93,7 +100,7 @@ class UpdateContactCommand extends EppCommand
 
             $name = $this->resolveText('name', 'Contact name:', required: $interactive, default: $existing['name']) ?? $existing['name'];
             $org = $this->resolveText('org', 'Organisation name:', default: $existing['org']) ?? $existing['org'];
-            $street = $this->resolveList('street', 'Street address', required: $interactive, default: $existingStreets) ?: $existingStreets;
+            $street = $this->resolveList('street', 'Street address', required: $interactive, default: $existingStreets, max: 3) ?: $existingStreets;
             $city = $this->resolveText('city', 'City:', required: $interactive, default: $existing['city']) ?? $existing['city'];
             $postalcode = $this->resolveText('postalcode', 'Postal code:', required: $interactive, default: $existing['postalcode']) ?? $existing['postalcode'];
             $sp = $this->resolveText('sp', 'State/Province:', default: $existing['sp']) ?? $existing['sp'];
@@ -136,14 +143,20 @@ class UpdateContactCommand extends EppCommand
 
             $this->printCliEquivalent();
 
-            $postalInfo = new eppContactPostalInfo($name, $city, $country, $org, $street, $sp ?: null, $postalcode);
-            $contact = new atEppContact($postalInfo, $type, $email, $phone, verificationReport: $verificationReport);
+            $postalInfo = new eppContactPostalInfo($name, $city, $country, $org ?: null, $street, $sp ?: null, $postalcode, eppContact::TYPE_INT);
+            $contact = new atEppContact($postalInfo, $type, $email, $phone ?: null, verificationReport: $verificationReport);
 
             $ext = ($typeChanged || $verificationReport)
                 ? new atEppUpdateContactExtension($contact, null, $typeChanged)
                 : null;
 
             $request = new atEppUpdateContactRequest($handle, null, null, $contactChanged ? $contact : null, $ext);
+            if ($contactChanged) {
+                $this->sendEmptyElements($request, [
+                    'org' => $org === '' && (string) $existing['org'] !== '',
+                    'sp' => $sp === '' && (string) $existing['sp'] !== '',
+                ]);
+            }
             $this->applyCltrid($request, $this->option('cltrid'));
 
             $response = $connection->request($request);
@@ -160,6 +173,30 @@ class UpdateContactCommand extends EppCommand
             $this->newLine();
             $this->printTransactionIds($response);
         });
+    }
+
+    /**
+     * The library omits empty optional fields, but EPP deletes a field only when it is sent
+     * empty (e.g. <contact:org/>). Insert the empty elements for fields being cleared.
+     *
+     * @param  array{org: bool, sp: bool}  $clear
+     */
+    private function sendEmptyElements(atEppUpdateContactRequest $request, array $clear): void
+    {
+        $postalInfo = $request->getElementsByTagName('contact:postalInfo')->item(0);
+        $addr = $request->getElementsByTagName('contact:addr')->item(0);
+
+        if (! $postalInfo || ! $addr) {
+            return;
+        }
+
+        if ($clear['org'] && ! $request->getElementsByTagName('contact:org')->length) {
+            $postalInfo->insertBefore($request->createElement('contact:org'), $addr);
+        }
+
+        if ($clear['sp'] && ! $request->getElementsByTagName('contact:sp')->length) {
+            $addr->insertBefore($request->createElement('contact:sp'), $request->getElementsByTagName('contact:pc')->item(0));
+        }
     }
 
     private function differs(mixed $new, mixed $old): bool

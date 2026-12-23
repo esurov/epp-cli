@@ -16,7 +16,6 @@ class HelloCommand extends EppCommand
             ->setDescription('Send a hello request to the EPP server')
             ->addOption('lang', null, InputOption::VALUE_REQUIRED, 'Language to verify')
             ->addOption('ver', null, InputOption::VALUE_REQUIRED, 'Version to verify')
-            ->addOption('cltrid', null, InputOption::VALUE_REQUIRED, 'Client transaction ID (4-64 chars)')
             ->addOption('logdir', null, InputOption::VALUE_REQUIRED, 'Directory for EPP log files');
     }
 
@@ -26,7 +25,6 @@ class HelloCommand extends EppCommand
 
         return $this->executeEppOperation(function ($connection) {
             $request = new eppHelloRequest;
-            $this->applyCltrid($request, $this->option('cltrid'));
 
             $response = $connection->request($request);
 

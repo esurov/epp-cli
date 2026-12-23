@@ -21,7 +21,9 @@ class SelfUpdateCommand extends Command
     {
         $currentVersion = $this->getApplication()->getVersion();
 
-        if ($currentVersion === 'dev' || $currentVersion === '@'.'git_tag@') {
+        // From a source checkout the version is the latest git tag, and "the running binary" is
+        // bin/epp itself, which must never be replaced by a downloaded binary.
+        if ($currentVersion === 'dev' || $currentVersion === '@'.'git_tag@' || \Phar::running(false) === '') {
             $output->writeln('<error>Cannot self-update a development version. Please install a release build.</error>');
 
             return Command::FAILURE;

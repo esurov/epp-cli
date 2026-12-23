@@ -30,6 +30,9 @@ abstract class EppCommand extends Command
     /** Options whose values are masked in the history and the printed CLI equivalent. */
     protected const SECRET_OPTIONS = ['authinfo', 'newpassword'];
 
+    /** @var list<string> Options whose empty value is meaningful (clears the field) and is recorded in the history. */
+    protected const CLEARABLE_OPTIONS = [];
+
     /** Symfony's global options, never part of a CLI equivalent. */
     private const GLOBAL_OPTIONS = ['help', 'quiet', 'verbose', 'version', 'ansi', 'no-ansi', 'no-interaction', 'silent'];
 
@@ -46,6 +49,13 @@ abstract class EppCommand extends Command
     {
         $this->input = $input;
         $this->io = new SymfonyStyle($input, $output);
+
+        if ($this->getDefinition()->hasOption('cltrid') && ($cltrid = $input->getOption('cltrid')) !== null
+            && (strlen($cltrid) < 4 || strlen($cltrid) > 64)) {
+            $this->error('--cltrid must be between 4 and 64 characters');
+
+            return self::FAILURE;
+        }
 
         return $this->handle();
     }
@@ -82,8 +92,8 @@ abstract class EppCommand extends Command
 
         try {
             $connection = $service->connect($newPassword, $this->option('logdir'));
-            if (! $service->isSecure()) {
-                $this->io->getErrorStyle()->warning("Connected via {$service->mode()}: a verified TLS connection to the server was not possible.");
+            if (! $service->isSecure() && $this->io->isVerbose()) {
+                $this->io->getErrorStyle()->note("Connected to local server via {$service->mode()}.");
             }
             $exitCode = $operation($connection) ?? self::SUCCESS;
 
@@ -167,6 +177,9 @@ abstract class EppCommand extends Command
         if (! $date) {
             throw new InvalidArgumentException('--verification-report-date is required when submitting a verification report');
         }
+        if ($error = $this->dateTimeError($date)) {
+            throw new InvalidArgumentException("--verification-report-date: {$error}");
+        }
 
         return new atEppVerificationReport(
             $result,
@@ -222,12 +235,6 @@ abstract class EppCommand extends Command
             return;
         }
 
-        if (strlen($cltrid) < 4 || strlen($cltrid) > 64) {
-            $this->error('--cltrid must be between 4 and 64 characters');
-
-            return;
-        }
-
         $request->sessionid = $cltrid;
         $request->addSessionId();
     }
@@ -237,19 +244,26 @@ abstract class EppCommand extends Command
      *
      * Format: "keyTag=>'12346', alg=>3, digestType=>1, digest=>'49FD46E6C4B45C55D4DD'"
      */
-    protected function parseSecdns(string $str): ?eppSecdns
+    protected function parseSecdns(string $str): eppSecdns
     {
-        $parsed = array_reduce(explode(',', $str), function ($carry, $item) {
-            $parts = array_map('trim', explode('=>', $item));
+        $parsed = [];
+        foreach (explode(',', $str) as $item) {
+            $parts = array_map('trim', explode('=>', $item, 2));
             if (count($parts) === 2) {
-                $carry[$parts[0]] = trim($parts[1], "'\"");
+                $parsed[$parts[0]] = trim($parts[1], "'\"");
             }
+        }
 
-            return $carry;
-        }, []);
+        foreach (['keyTag' => '0-65535', 'alg' => '0-255', 'digestType' => '0-255'] as $field => $range) {
+            [$min, $max] = explode('-', $range);
+            $value = $parsed[$field] ?? '';
+            if (! ctype_digit($value) || (int) $value < (int) $min || (int) $value > (int) $max) {
+                throw new InvalidArgumentException("invalid DNSSEC record '{$str}': {$field} must be a number {$range}");
+            }
+        }
 
-        if (empty($parsed['keyTag']) || empty($parsed['digestType']) || empty($parsed['digest']) || empty($parsed['alg'])) {
-            return null;
+        if (! ctype_xdigit($parsed['digest'] ?? '')) {
+            throw new InvalidArgumentException("invalid DNSSEC record '{$str}': digest must be hexadecimal (format: keyTag=>12345, alg=>13, digestType=>2, digest=>'ABC...')");
         }
 
         $secdns = new eppSecdns;
@@ -268,25 +282,72 @@ abstract class EppCommand extends Command
      *
      * @return eppHost[]
      */
-    protected function parseNameserver(string $str): array
+    protected function parseNameserver(string $str): eppHost
     {
-        $parts = explode('/', $str);
-        $hosts = [];
+        $parts = array_map('trim', explode('/', $str));
+        $hostname = array_shift($parts);
 
-        if (count($parts) === 1) {
-            $hosts[] = new eppHost($parts[0]);
-        } else {
-            for ($i = 1; $i < count($parts); $i++) {
-                if ($parts[$i] && ! filter_var($parts[$i], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) && ! filter_var($parts[$i], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-                    $this->error($parts[$i].' is not a valid IPv4/IPv6 Address');
+        if (! preg_match('/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}\.?$/i', $hostname)) {
+            throw new InvalidArgumentException("invalid nameserver '{$str}': '{$hostname}' is not a host name");
+        }
 
-                    return [];
-                }
-                $hosts[] = new eppHost($parts[0], $parts[$i]);
+        $addresses = array_values(array_filter($parts, fn ($part) => $part !== ''));
+        foreach ($addresses as $address) {
+            if (! filter_var($address, FILTER_VALIDATE_IP)) {
+                throw new InvalidArgumentException("invalid nameserver '{$str}': '{$address}' is not a valid IPv4/IPv6 address");
             }
         }
 
-        return $hosts;
+        return new eppHost($hostname, $addresses ?: null);
+    }
+
+    /**
+     * Validator for nameserver entries (ns.example.com or ns.example.com/ip/ip).
+     */
+    protected function nameserverError(string $value): ?string
+    {
+        try {
+            $this->parseNameserver($value);
+
+            return null;
+        } catch (InvalidArgumentException $e) {
+            return $e->getMessage();
+        }
+    }
+
+    /**
+     * Validator for DNSSEC DS records.
+     */
+    protected function secdnsError(string $value): ?string
+    {
+        try {
+            $this->parseSecdns($value);
+
+            return null;
+        } catch (InvalidArgumentException $e) {
+            return $e->getMessage();
+        }
+    }
+
+    /**
+     * Validator for ISO 8601 date-times as required by xs:dateTime (e.g. 2024-01-15T10:30:00Z).
+     */
+    protected function dateTimeError(string $value): ?string
+    {
+        if (! preg_match('/^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(\.\d+)?(Z|[+-]\d{2}:\d{2})$/', $value, $m)
+            || ! checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return "'{$value}' is not an ISO 8601 date-time (e.g. 2024-01-15T10:30:00Z)";
+        }
+
+        return null;
+    }
+
+    /**
+     * Record an input error reported by validateInput().
+     */
+    protected function addInputError(string $message): void
+    {
+        $this->inputErrors[] = $message;
     }
 
     /**
@@ -391,14 +452,24 @@ abstract class EppCommand extends Command
      * @param  list<string>  $default
      * @return list<string>
      */
-    protected function resolveList(string $option, string $label, bool $required = false, int $min = 0, array $default = [], string $hint = ''): array
+    protected function resolveList(string $option, string $label, bool $required = false, int $min = 0, array $default = [], string $hint = '', ?int $max = null, ?\Closure $validate = null): array
     {
         $values = array_values(array_filter((array) $this->option($option), fn ($v) => $v !== null && $v !== ''));
 
         if ($this->isInteractive()) {
-            $values = $this->promptList($label, $values ?: $default, max($min, $required ? 1 : 0), $hint);
-        } elseif ($required && count($values) === 0) {
-            $this->missingOptions[] = $option;
+            $values = $this->promptList($label, $values ?: $default, max($min, $required ? 1 : 0), $hint, $max, $validate);
+        } else {
+            if ($required && count($values) === 0) {
+                $this->missingOptions[] = $option;
+            }
+            if ($max !== null && count($values) > $max) {
+                $this->inputErrors[] = "--{$option}: at most {$max} values allowed";
+            }
+            foreach ($validate ? $values : [] as $value) {
+                if ($error = $validate($value)) {
+                    $this->inputErrors[] = "--{$option}: {$error}";
+                }
+            }
         }
 
         return $this->resolvedOptions[$option] = $values;
@@ -411,21 +482,24 @@ abstract class EppCommand extends Command
      * @param  list<string>  $items
      * @return list<string>
      */
-    protected function promptList(string $label, array $items, int $min = 0, string $hint = ''): array
+    protected function promptList(string $label, array $items, int $min = 0, string $hint = '', ?int $max = null, ?\Closure $validate = null): array
     {
+        $check = $validate ? fn (string $value) => trim($value) === '' ? null : $validate(trim($value)) : null;
+
         $result = [];
         foreach (array_values($items) as $index => $existing) {
-            $item = trim(text("{$label} #".($index + 1).':', default: (string) $existing, hint: 'Clear to remove'));
+            $item = trim(text("{$label} #".($index + 1).':', default: (string) $existing, hint: 'Clear to remove', validate: $check));
             if ($item !== '') {
                 $result[] = $item;
             }
         }
 
-        while (true) {
+        while ($max === null || count($result) < $max) {
             $mustAdd = count($result) < $min;
             $item = trim(text(
                 ($result ? "Add another {$label}" : $label).($mustAdd ? ':' : ' (leave empty to finish):'),
                 required: $mustAdd,
+                validate: $check,
                 hint: $hint,
             ));
             if ($item === '') {
@@ -504,7 +578,7 @@ abstract class EppCommand extends Command
             default: $this->option('verification-report-result') ?? $this->option('verification-report-status') ?? 'success',
         );
         $this->setResolvedOption('verification-report-result', $result);
-        $date = $this->resolveText('verification-report-date', 'Verification date (ISO 8601):', required: true, default: gmdate('Y-m-d\TH:i:s\Z'));
+        $date = $this->resolveText('verification-report-date', 'Verification date (ISO 8601):', required: true, default: gmdate('Y-m-d\TH:i:s\Z'), validate: fn (string $value) => $this->dateTimeError($value));
         $method = $this->resolveText('verification-report-method', 'Verification method:');
         $reference = $this->resolveText('verification-report-reference', 'Verification reference:');
         $agent = $this->resolveText('verification-report-agent', 'Verification agent:');
@@ -561,6 +635,12 @@ abstract class EppCommand extends Command
 
             if (in_array($name, static::SECRET_OPTIONS, true) && $value !== null && $value !== '') {
                 $value = '***';
+            }
+
+            if ($value === '' && in_array($name, static::CLEARABLE_OPTIONS, true)) {
+                $parts[] = '--'.$name."=''";
+
+                continue;
             }
 
             $this->appendOptionParts($parts, $name, $value);

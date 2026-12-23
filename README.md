@@ -95,7 +95,7 @@ EPP_LOG_DIR=
 | `EPP_TIMEOUT` | `10` | Connection timeout in seconds |
 | `EPP_LOG_DIR` | | Directory for EPP XML logs (disabled when empty) |
 
-The connection mode is detected automatically. Remote servers (such as `epp.nic.at`) always require TLS with certificate verification. For local servers (`localhost`, loopback, private and link-local addresses) the CLI tries verified TLS, then TLS without verification, then unencrypted TCP, and uses the first one that answers with an EPP greeting. A warning is printed (on stderr) whenever anything but verified TLS is used. Network errors such as DNS failures or refused connections stop probing immediately.
+The connection mode is detected automatically. Remote servers (such as `epp.nic.at`) always require TLS with certificate verification. For local servers (`localhost`, loopback, private and link-local addresses) the CLI tries verified TLS, then TLS without verification, then unencrypted TCP, and uses the first one that answers with an EPP greeting. With `-v` the CLI notes (on stderr) when a local server was reached without verified TLS. Network errors such as DNS failures or refused connections stop probing immediately.
 
 ## Usage
 
@@ -105,7 +105,7 @@ Run without arguments for an interactive command picker:
 php bin/epp
 ```
 
-All commands support `--cltrid` (client transaction ID, 4-64 chars) and `--logdir` (per-call log directory override).
+All EPP commands support `--logdir` (per-call log directory override), and all except `server:hello` (an EPP hello has no transaction) support `--cltrid` (client transaction ID, 4-64 chars).
 
 ### Interactive and non-interactive mode
 

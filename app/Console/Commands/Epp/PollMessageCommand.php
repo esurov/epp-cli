@@ -32,7 +32,7 @@ class PollMessageCommand extends EppCommand
 
             $messageCount = $response->getMessageCount();
 
-            $this->line('SUCCESS: ');
+            $this->line('SUCCESS: '.$response->getResultCode());
             $this->line("Messages waiting: $messageCount");
 
             if ($messageCount > 0) {

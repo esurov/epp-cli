@@ -7,6 +7,7 @@ use InvalidArgumentException;
 use Metaregistrar\EPP\atEppContact;
 use Metaregistrar\EPP\atEppCreateContactExtension;
 use Metaregistrar\EPP\atEppCreateContactRequest;
+use Metaregistrar\EPP\eppContact;
 use Metaregistrar\EPP\eppContactPostalInfo;
 use Symfony\Component\Console\Input\InputOption;
 
@@ -37,7 +38,7 @@ class CreateContactCommand extends EppCommand
     {
         $name = $this->resolveText('name', 'Contact name:', required: true);
         $org = $this->resolveText('org', 'Organisation name:');
-        $street = $this->resolveList('street', 'Street address', required: true);
+        $street = $this->resolveList('street', 'Street address', required: true, max: 3);
         $city = $this->resolveText('city', 'City:', required: true);
         $postalcode = $this->resolveText('postalcode', 'Postal code:', required: true);
         $sp = $this->resolveText('sp', 'State/Province:');
@@ -61,7 +62,7 @@ class CreateContactCommand extends EppCommand
         $this->printCliEquivalent();
 
         return $this->executeEppOperation(function ($connection) use ($name, $street, $city, $postalcode, $country, $email, $type, $org, $sp, $phone, $verificationReport) {
-            $postalInfo = new eppContactPostalInfo($name, $city, $country, $org, $street, $sp ?: null, $postalcode);
+            $postalInfo = new eppContactPostalInfo($name, $city, $country, $org ?: null, $street, $sp ?: null, $postalcode, eppContact::TYPE_INT);
             $contact = new atEppContact($postalInfo, $type, $email, $phone, verificationReport: $verificationReport);
 
             $ext = new atEppCreateContactExtension($contact);
